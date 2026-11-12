@@ -1,4 +1,6 @@
+import { Type } from 'class-transformer';
 import {
+  ValidateNested,
   IsBoolean,
   IsEmail,
   IsHexColor,
@@ -117,6 +119,12 @@ export class ReorderZonesDto {
 export class CoverageCheckDto {
   @IsLatitude() lat!: number;
   @IsLongitude() lng!: number;
+  /** Opcional: con el monto del pedido se calcula envío gratis y mínimo. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(10_000_000)
+  orderAmount?: number;
 }
 
 export class UpdateOperationDto {
@@ -149,4 +157,31 @@ export class GeocodeQueryDto {
 
 export class SubdomainQueryDto {
   @IsString() @MaxLength(60) name!: string;
+}
+
+export class NeighborhoodZoneItemDto {
+  @IsString() @MaxLength(40) neighborhoodId!: string;
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1_000_000) fee!: number;
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(10_000_000)
+  minOrderAmount?: number | null;
+  @IsOptional() @IsInt() @Min(1) @Max(600) etaMinMinutes?: number | null;
+  @IsOptional() @IsInt() @Min(1) @Max(600) etaMaxMinutes?: number | null;
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(10_000_000)
+  freeShippingFrom?: number | null;
+}
+
+/** Selección completa de barrios: reemplaza la anterior. */
+export class SaveNeighborhoodZonesDto {
+  @IsString() @MaxLength(40) cityId!: string;
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => NeighborhoodZoneItemDto)
+  items!: NeighborhoodZoneItemDto[];
 }

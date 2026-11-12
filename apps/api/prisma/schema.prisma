@@ -4271,8 +4271,13 @@ enum CommerceStatus {
 }
 
 enum CommerceZoneKind {
+  /// Editor anterior (C1.3 original). Se siguen respetando hasta que el
+  /// dueño pasa a barrios; ya no se pueden crear.
   RADIUS
   POLYGON
+  /// Un barrio real del catálogo (límites oficiales). La geometría no se
+  /// copia: se resuelve con `cityId` + `neighborhoodId`.
+  NEIGHBORHOOD
 }
 
 model CommerceStore {
@@ -4358,7 +4363,12 @@ model CommerceDeliveryZone {
   centerLat        Float?           @map("center_lat")
   centerLng        Float?           @map("center_lng")
   radiusMeters     Int?             @map("radius_meters")
-  geometry         Json
+  /// Solo RADIUS/POLYGON. Null en una zona de barrio.
+  geometry         Json?
+  /// Zona de barrio: ciudad del catálogo (p. ej. `uy-montevideo`).
+  cityId           String?          @map("city_id")
+  /// Zona de barrio: id estable del barrio (p. ej. `mvd-15`).
+  neighborhoodId   String?          @map("neighborhood_id")
   color            String
   fee              Decimal          @db.Decimal(12, 2)
   minOrderAmount   Decimal?         @map("min_order_amount") @db.Decimal(12, 2)
@@ -4377,5 +4387,6 @@ model CommerceDeliveryZone {
 
   @@index([businessId])
   @@index([storeId, archivedAt])
+  @@index([storeId, neighborhoodId])
   @@map("commerce_delivery_zones")
 }

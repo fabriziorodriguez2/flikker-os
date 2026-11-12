@@ -330,3 +330,53 @@ export function resolveZone<Z extends ZoneForResolution>(
     .sort(compareZonePrecedence);
   return matching[0] ?? null;
 }
+
+/** Un polígono con huecos: `[exterior, ...huecos]`. */
+export type PolygonRings = Position[][];
+
+/** Adentro del exterior y fuera de todos los huecos. */
+export function pointInPolygonRings(
+  point: { lat: number; lng: number },
+  rings: PolygonRings,
+): boolean {
+  if (rings.length === 0 || !pointInRing(point, rings[0])) return false;
+  return !rings.slice(1).some((hole) => pointInRing(point, hole));
+}
+
+export function pointInMultiPolygon(
+  point: { lat: number; lng: number },
+  polygons: PolygonRings[],
+): boolean {
+  return polygons.some((rings) => pointInPolygonRings(point, rings));
+}
+
+export type BBox = [number, number, number, number]; // minLng, minLat, maxLng, maxLat
+
+export function bboxOf(polygons: PolygonRings[]): BBox {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  for (const rings of polygons) {
+    for (const [lng, lat] of rings[0] ?? []) {
+      minLng = Math.min(minLng, lng);
+      maxLng = Math.max(maxLng, lng);
+      minLat = Math.min(minLat, lat);
+      maxLat = Math.max(maxLat, lat);
+    }
+  }
+  return [minLng, minLat, maxLng, maxLat];
+}
+
+export function inBBox(
+  point: { lat: number; lng: number },
+  b: BBox,
+  marginDeg = 0,
+): boolean {
+  return (
+    point.lng >= b[0] - marginDeg &&
+    point.lng <= b[2] + marginDeg &&
+    point.lat >= b[1] - marginDeg &&
+    point.lat <= b[3] + marginDeg
+  );
+}

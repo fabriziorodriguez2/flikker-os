@@ -11,6 +11,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -27,9 +28,9 @@ import { CommerceSetupService } from './commerce-setup.service';
 import { GeocodingService } from './geo/geocoder';
 import {
   CoverageCheckDto,
-  CreateZoneDto,
   GeocodeQueryDto,
   ReorderZonesDto,
+  SaveNeighborhoodZonesDto,
   SubdomainQueryDto,
   UpdateDeliveryModesDto,
   UpdateOperationDto,
@@ -114,9 +115,28 @@ export class CommerceSetupController {
     return this.setup.listZones(req.currentBusinessId!);
   }
 
+  /** Ya no se crean zonas por radio o polígono: 409 con el motivo. */
   @Post('zones')
-  createZone(@Req() req: AuthenticatedRequest, @Body() dto: CreateZoneDto) {
-    return this.setup.createZone(req.currentBusinessId!, dto);
+  createZone() {
+    return this.setup.createZone();
+  }
+
+  @Get('neighborhoods')
+  neighborhoods(@Req() req: AuthenticatedRequest) {
+    return this.setup.neighborhoods(req.currentBusinessId!);
+  }
+
+  @Put('neighborhood-zones')
+  saveNeighborhoods(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: SaveNeighborhoodZonesDto,
+  ) {
+    return this.setup.saveNeighborhoodZones(req.currentBusinessId!, dto);
+  }
+
+  @Get('neighborhood-zones/legacy-suggestion')
+  legacySuggestion(@Req() req: AuthenticatedRequest) {
+    return this.setup.legacySuggestion(req.currentBusinessId!);
   }
 
   @Post('zones/reorder')
@@ -145,7 +165,11 @@ export class CommerceSetupController {
   @Post('coverage')
   @HttpCode(200)
   coverage(@Req() req: AuthenticatedRequest, @Body() dto: CoverageCheckDto) {
-    return this.setup.checkCoverage(req.currentBusinessId!, dto);
+    return this.setup.checkCoverage(
+      req.currentBusinessId!,
+      { lat: dto.lat, lng: dto.lng },
+      dto.orderAmount,
+    );
   }
 
   @Get('geocode')

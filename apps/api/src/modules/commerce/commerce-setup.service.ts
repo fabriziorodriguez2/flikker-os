@@ -14,18 +14,11 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/services/audit.service';
 import {
-  circlePolygon,
   compareZonePrecedence,
   type GeoJsonPolygon,
-  MAX_RADIUS_M,
-  MIN_RADIUS_M,
-  POLYGON_PROBLEM_MESSAGES,
   type Position,
   resolveZone,
   ringsOverlap,
-  validatePolygon,
-  distanceMeters,
-  MAX_DISTANCE_FROM_STORE_M,
 } from './geo/geometry';
 import {
   isValidTimezone,
@@ -43,25 +36,25 @@ import {
   subdomainProblem,
 } from './subdomain';
 import type {
-  CreateZoneDto,
   UpdateDeliveryModesDto,
   UpdateOperationDto,
   UpdatePaymentIntentDto,
   UpdateStoreIdentityDto,
   UpdateZoneDto,
+  SaveNeighborhoodZonesDto,
 } from './dto/commerce-setup.dto';
 import { COMMERCE_SETUP_STEPS } from './commerce-status';
+import {
+  cityBounds,
+  displayCollection,
+  findCityForPoint,
+  getCity,
+  neighborhoodAt,
+  neighborhoodById,
+} from './geo/neighborhoods';
 
-const ZONE_PALETTE = [
-  '#5C6BC0',
-  '#26A69A',
-  '#FFA726',
-  '#EC407A',
-  '#7E57C2',
-  '#42A5F5',
-  '#9CCC65',
-  '#8D6E63',
-];
+/** Violeta Flikker: color de los barrios elegidos. */
+const NEIGHBORHOOD_COLOR = '#9188F5';
 
 const EDITABLE_AFTER_SETUP: CommerceStatus[] = [
   CommerceStatus.CONFIGURED_UNPUBLISHED,
@@ -342,42 +335,250 @@ export class CommerceSetupService {
     return { zones: zones.map(zoneView), overlaps: overlapsOf(zones) };
   }
 
-  async createZone(businessId: string, dto: CreateZoneDto) {
-    const store = await this.requireEditable(businessId);
-    const shape = this.zoneShape(store, {
-      kind: dto.kind,
-      centerLat: dto.centerLat,
-      centerLng: dto.centerLng,
-      radiusMeters: dto.radiusMeters,
-      geometry: dto.geometry,
-    });
-    checkEta(dto.etaMinMinutes ?? null, dto.etaMaxMinutes ?? null);
-    const existing = await this.zonesOf(store.id);
-    if (existing.length >= 50) {
-      throw new BadRequestException('Podés tener hasta 50 zonas.');
-    }
-    assertUniqueName(existing, dto.name);
+  /**
+   * El editor por radio o polígono se reemplazó por la selección de barrios
+   * (límites reales). Las zonas viejas se siguen respetando hasta pasarlas a
+   * barrios, pero no se crean nuevas.
+   */
+  createZone(): never {
+    throw new ConflictException(
+      'Las zonas de reparto ahora se eligen por barrio. Seleccioná los barrios en el mapa.',
+    );
+  }
 
-    const priority =
-      existing.reduce((max, z) => Math.max(max, z.priority), -1) + 1;
-    await this.prisma.commerceDeliveryZone.create({
-      data: {
-        businessId,
-        storeId: store.id,
-        name: dto.name.trim(),
-        kind: dto.kind,
-        ...shape,
-        color: dto.color ?? ZONE_PALETTE[existing.length % ZONE_PALETTE.length],
-        fee: dto.fee,
-        minOrderAmount: dto.minOrderAmount ?? null,
-        etaMinMinutes: dto.etaMinMinutes ?? null,
-        etaMaxMinutes: dto.etaMaxMinutes ?? null,
-        freeShippingFrom: dto.freeShippingFrom ?? null,
-        active: dto.active ?? true,
-        priority,
-      },
+  // ── Barrios (paso 3) ──────────────────────────────────────────────────
+
+  /**
+   * Mapa de barrios para el local: la ciudad de la selección guardada o, si
+   * no hay, la que corresponde al pin. Sin datos para esa zona no se inventa
+   * nada: `city: null` con el motivo.
+   */
+  async neighborhoods(businessId: string) {
+    const store = await this.prisma.commerceStore.findUnique({
+      where: { businessId },
     });
-    return this.listZones(businessId);
+    const point =
+      store?.latitude != null && store?.longitude != null
+        ? { lat: store.latitude, lng: store.longitude }
+        : null;
+    const zones = store ? await this.zonesOf(store.id) : [];
+    const selected = zones.filter(
+      (z) => z.kind === CommerceZoneKind.NEIGHBORHOOD,
+    );
+    const legacy = zones.filter(
+      (z) => z.kind !== CommerceZoneKind.NEIGHBORHOOD && z.active,
+    );
+    const savedCityId = selected[0]?.cityId ?? null;
+    const city = savedCityId
+      ? getCity(savedCityId)
+      : point
+        ? findCityForPoint(point)
+        : null;
+    if (!city) {
+      return {
+        city: null,
+        reason: point
+          ? ('NO_DATA_FOR_CITY' as const)
+          : ('NO_LOCATION' as const),
+        store: point,
+        storeNeighborhoodId: null,
+        neighborhoods: null,
+        selection: [],
+        legacyZones: legacy.map(zoneView),
+      };
+    }
+    return {
+      city: {
+        id: city.id,
+        name: city.name,
+        source: city.source,
+        bounds: cityBounds(city.id),
+      },
+      reason: null,
+      store: point,
+      storeNeighborhoodId: point
+        ? (neighborhoodAt(city.id, point)?.id ?? null)
+        : null,
+      neighborhoods: displayCollection(city.id),
+      selection: selected.map(selectionView),
+      legacyZones: legacy.map(zoneView),
+    };
+  }
+
+  /**
+   * Guarda la selección completa de barrios (reemplaza la anterior): los
+   * nuevos se crean, los que siguen se actualizan y los que salieron se
+   * archivan. Todo en una transacción. Al pasar a barrios, las zonas del
+   * editor anterior se archivan (no se borran).
+   */
+  async saveNeighborhoodZones(
+    businessId: string,
+    dto: SaveNeighborhoodZonesDto,
+  ) {
+    const store = await this.requireEditable(businessId);
+    const city = getCity(dto.cityId);
+    if (!city) {
+      throw new BadRequestException('Esa ciudad no tiene barrios disponibles.');
+    }
+    if (store.latitude === null || store.longitude === null) {
+      throw new BadRequestException(
+        'Ubicá tu local en el mapa antes de elegir barrios.',
+      );
+    }
+    const near = findCityForPoint({
+      lat: store.latitude,
+      lng: store.longitude,
+    });
+    if (!near || near.id !== city.id) {
+      throw new BadRequestException(
+        'Esos barrios no corresponden a la ubicación de tu local.',
+      );
+    }
+    const seen = new Set<string>();
+    for (const item of dto.items) {
+      if (seen.has(item.neighborhoodId)) {
+        throw new BadRequestException(
+          'Hay un barrio repetido en la selección.',
+        );
+      }
+      seen.add(item.neighborhoodId);
+      if (!neighborhoodById(city.id, item.neighborhoodId)) {
+        throw new BadRequestException(
+          'Uno de los barrios no existe en el mapa.',
+        );
+      }
+      checkEta(item.etaMinMinutes ?? null, item.etaMaxMinutes ?? null);
+    }
+    if (
+      dto.items.length === 0 &&
+      EDITABLE_AFTER_SETUP.includes(store.status) &&
+      store.deliveryEnabled
+    ) {
+      throw new BadRequestException(
+        'Tu tienda tiene delivery: dejá al menos un barrio o desactivá el delivery primero.',
+      );
+    }
+
+    const zones = await this.zonesOf(store.id);
+    const current = new Map(
+      zones
+        .filter(
+          (z) => z.kind === CommerceZoneKind.NEIGHBORHOOD && z.neighborhoodId,
+        )
+        .map((z) => [z.neighborhoodId!, z]),
+    );
+    const now = new Date();
+    const ops: Prisma.PrismaPromise<unknown>[] = [];
+    for (const item of dto.items) {
+      const nb = neighborhoodById(city.id, item.neighborhoodId)!;
+      const fields = {
+        name: nb.name,
+        cityId: city.id,
+        fee: item.fee,
+        minOrderAmount: item.minOrderAmount ?? null,
+        etaMinMinutes: item.etaMinMinutes ?? null,
+        etaMaxMinutes: item.etaMaxMinutes ?? null,
+        freeShippingFrom: item.freeShippingFrom ?? null,
+        active: true,
+      };
+      const existing = current.get(item.neighborhoodId);
+      ops.push(
+        existing
+          ? this.prisma.commerceDeliveryZone.update({
+              where: { id: existing.id },
+              data: fields,
+            })
+          : this.prisma.commerceDeliveryZone.create({
+              data: {
+                ...fields,
+                businessId,
+                storeId: store.id,
+                kind: CommerceZoneKind.NEIGHBORHOOD,
+                neighborhoodId: item.neighborhoodId,
+                color: NEIGHBORHOOD_COLOR,
+                priority: 0,
+              },
+            }),
+      );
+    }
+    const removed = [...current.values()].filter(
+      (z) => !seen.has(z.neighborhoodId!),
+    );
+    if (removed.length > 0) {
+      ops.push(
+        this.prisma.commerceDeliveryZone.updateMany({
+          where: { id: { in: removed.map((z) => z.id) } },
+          data: { archivedAt: now, active: false },
+        }),
+      );
+    }
+    if (dto.items.length > 0) {
+      ops.push(
+        this.prisma.commerceDeliveryZone.updateMany({
+          where: {
+            storeId: store.id,
+            archivedAt: null,
+            kind: { in: [CommerceZoneKind.RADIUS, CommerceZoneKind.POLYGON] },
+          },
+          data: { archivedAt: now, active: false },
+        }),
+      );
+    }
+    await this.prisma.$transaction(ops);
+
+    const after = await this.zonesOf(store.id);
+    return {
+      selection: after
+        .filter((z) => z.kind === CommerceZoneKind.NEIGHBORHOOD)
+        .map(selectionView),
+      legacyZones: after
+        .filter((z) => z.kind !== CommerceZoneKind.NEIGHBORHOOD && z.active)
+        .map(zoneView),
+    };
+  }
+
+  /**
+   * Compatibilidad: qué barrios cubrían las zonas del editor anterior, con
+   * la tarifa de la zona que ganaba ahí. Es una propuesta: no guarda nada.
+   */
+  async legacySuggestion(businessId: string) {
+    const store = await this.prisma.commerceStore.findUnique({
+      where: { businessId },
+    });
+    if (!store || store.latitude === null || store.longitude === null) {
+      return { cityId: null, items: [] };
+    }
+    const city = findCityForPoint({
+      lat: store.latitude,
+      lng: store.longitude,
+    });
+    const display = city ? displayCollection(city.id) : null;
+    if (!city || !display) return { cityId: null, items: [] };
+    const legacy = (await this.zonesOf(store.id)).filter(
+      (z) => z.kind !== CommerceZoneKind.NEIGHBORHOOD && z.active && z.geometry,
+    );
+    const items = display.features.flatMap((feature) => {
+      const winner = legacy.find((zone) =>
+        feature.geometry.coordinates.some((rings) =>
+          ringsOverlap(rings[0], ringOf(zone)),
+        ),
+      );
+      return winner
+        ? [
+            {
+              neighborhoodId: feature.properties.id,
+              name: feature.properties.name,
+              fee: Number(winner.fee),
+              minOrderAmount: num(winner.minOrderAmount),
+              etaMinMinutes: winner.etaMinMinutes,
+              etaMaxMinutes: winner.etaMaxMinutes,
+              freeShippingFrom: num(winner.freeShippingFrom),
+              fromZone: winner.name,
+            },
+          ]
+        : [];
+    });
+    return { cityId: city.id, items };
   }
 
   async updateZone(businessId: string, zoneId: string, dto: UpdateZoneDto) {
@@ -385,21 +586,14 @@ export class CommerceSetupService {
     const zone = await this.requireZone(businessId, zoneId);
     const data: Prisma.CommerceDeliveryZoneUncheckedUpdateInput = {};
 
-    const shapeTouched =
+    if (
       dto.centerLat !== undefined ||
       dto.centerLng !== undefined ||
       dto.radiusMeters !== undefined ||
-      dto.geometry !== undefined;
-    if (shapeTouched) {
-      Object.assign(
-        data,
-        this.zoneShape(store, {
-          kind: zone.kind,
-          centerLat: dto.centerLat ?? zone.centerLat ?? undefined,
-          centerLng: dto.centerLng ?? zone.centerLng ?? undefined,
-          radiusMeters: dto.radiusMeters ?? zone.radiusMeters ?? undefined,
-          geometry: dto.geometry ?? (zone.geometry as Record<string, unknown>),
-        }),
+      dto.geometry !== undefined
+    ) {
+      throw new ConflictException(
+        'La forma de las zonas ya no se edita: elegí barrios en el mapa.',
       );
     }
     if (dto.name !== undefined) {
@@ -474,25 +668,71 @@ export class CommerceSetupService {
    * ¿Esta ubicación tiene reparto, y con qué tarifa? La función que va a
    * usar el checkout (C2+); acá sirve para que el dueño pruebe sus zonas.
    */
-  async checkCoverage(businessId: string, point: { lat: number; lng: number }) {
+  /**
+   * ¿Llega el delivery a esta ubicación, con qué tarifa y condiciones? Es lo
+   * que va a usar el checkout: 1) en qué barrio cae (límites completos),
+   * 2) si el comercio reparte ahí, 3) tarifa, mínimo y envío gratis.
+   */
+  async checkCoverage(
+    businessId: string,
+    point: { lat: number; lng: number },
+    orderAmount?: number,
+  ) {
     const store = await this.prisma.commerceStore.findUnique({
       where: { businessId },
     });
+    const none = { neighborhood: null, zone: null, quote: null };
     if (!store || !store.deliveryEnabled) {
-      return {
-        covered: false,
-        reason: 'DELIVERY_DISABLED' as const,
-        zone: null,
-      };
+      return { covered: false, reason: 'DELIVERY_DISABLED' as const, ...none };
     }
     const zones = await this.zonesOf(store.id);
+    const byNeighborhood = zones.filter(
+      (z) => z.kind === CommerceZoneKind.NEIGHBORHOOD,
+    );
+    if (byNeighborhood.length > 0) {
+      const nb = neighborhoodAt(byNeighborhood[0].cityId!, point);
+      if (!nb) {
+        return { covered: false, reason: 'OUTSIDE_CITY' as const, ...none };
+      }
+      const neighborhood = { id: nb.id, name: nb.name };
+      const zone = byNeighborhood.find(
+        (z) => z.neighborhoodId === nb.id && z.active,
+      );
+      if (!zone) {
+        return {
+          covered: false,
+          reason: 'NEIGHBORHOOD_NOT_COVERED' as const,
+          ...none,
+          neighborhood,
+        };
+      }
+      const view = zoneView(zone);
+      return {
+        covered: true,
+        reason: null,
+        neighborhood,
+        zone: view,
+        quote: deliveryQuote(view, orderAmount),
+      };
+    }
+    // Compatibilidad: zonas del editor anterior, hasta que pase a barrios.
     const match = resolveZone(
       point,
-      zones.map((z) => ({ ...z, ring: ringOf(z) })),
+      zones
+        .filter((z) => z.geometry !== null)
+        .map((z) => ({ ...z, ring: ringOf(z) })),
     );
-    if (!match)
-      return { covered: false, reason: 'OUTSIDE_ZONES' as const, zone: null };
-    return { covered: true, reason: null, zone: zoneView(match) };
+    if (!match) {
+      return { covered: false, reason: 'OUTSIDE_ZONES' as const, ...none };
+    }
+    const view = zoneView(match);
+    return {
+      covered: true,
+      reason: null,
+      neighborhood: null,
+      zone: view,
+      quote: deliveryQuote(view, orderAmount),
+    };
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────
@@ -588,69 +828,6 @@ export class CommerceSetupService {
     }
     return { saved: true };
   }
-
-  private zoneShape(
-    store: CommerceStore,
-    input: {
-      kind: CommerceZoneKind | 'RADIUS' | 'POLYGON';
-      centerLat?: number;
-      centerLng?: number;
-      radiusMeters?: number;
-      geometry?: Record<string, unknown>;
-    },
-  ) {
-    const storePoint =
-      store.latitude !== null && store.longitude !== null
-        ? { lat: store.latitude, lng: store.longitude }
-        : null;
-    if (input.kind === CommerceZoneKind.RADIUS) {
-      const center =
-        input.centerLat !== undefined && input.centerLng !== undefined
-          ? { lat: input.centerLat, lng: input.centerLng }
-          : storePoint;
-      if (!center) {
-        throw new BadRequestException(
-          'Ubicá tu local en el mapa antes de crear zonas.',
-        );
-      }
-      const radius = input.radiusMeters;
-      if (
-        radius === undefined ||
-        !Number.isInteger(radius) ||
-        radius < MIN_RADIUS_M ||
-        radius > MAX_RADIUS_M
-      ) {
-        throw new BadRequestException(
-          `El radio tiene que estar entre ${MIN_RADIUS_M / 1000} y ${MAX_RADIUS_M / 1000} km.`,
-        );
-      }
-      if (
-        storePoint &&
-        distanceMeters(storePoint, center) > MAX_DISTANCE_FROM_STORE_M
-      ) {
-        throw new BadRequestException(
-          POLYGON_PROBLEM_MESSAGES.TOO_FAR_FROM_STORE,
-        );
-      }
-      // La geometría de un radio la calcula el backend, nunca el cliente.
-      const polygon = circlePolygon(center, radius);
-      return {
-        centerLat: center.lat,
-        centerLng: center.lng,
-        radiusMeters: radius,
-        geometry: polygon as unknown as Prisma.InputJsonValue,
-      };
-    }
-    const checked = validatePolygon(input.geometry, storePoint);
-    if (!checked.ok)
-      throw new BadRequestException(POLYGON_PROBLEM_MESSAGES[checked.problem]);
-    return {
-      centerLat: null,
-      centerLng: null,
-      radiusMeters: null,
-      geometry: checked.polygon as unknown as Prisma.InputJsonValue,
-    };
-  }
 }
 
 function stripPrismaNulls(data: Prisma.CommerceStoreUncheckedUpdateInput) {
@@ -677,7 +854,9 @@ function checkEta(min: number | null, max: number | null) {
 }
 
 export function ringOf(zone: Pick<ZoneRow, 'geometry'>): Position[] {
-  return (zone.geometry as unknown as GeoJsonPolygon).coordinates[0];
+  return (
+    (zone.geometry as unknown as GeoJsonPolygon | null)?.coordinates[0] ?? []
+  );
 }
 
 const num = (d: Prisma.Decimal | null) => (d === null ? null : Number(d));
@@ -699,6 +878,46 @@ export function zoneView(zone: ZoneRow) {
     freeShippingFrom: num(zone.freeShippingFrom),
     active: zone.active,
     priority: zone.priority,
+    cityId: zone.cityId,
+    neighborhoodId: zone.neighborhoodId,
+  };
+}
+
+function selectionView(zone: ZoneRow) {
+  return {
+    neighborhoodId: zone.neighborhoodId!,
+    name: zone.name,
+    fee: Number(zone.fee),
+    minOrderAmount: num(zone.minOrderAmount),
+    etaMinMinutes: zone.etaMinMinutes,
+    etaMaxMinutes: zone.etaMaxMinutes,
+    freeShippingFrom: num(zone.freeShippingFrom),
+  };
+}
+
+/**
+ * Lo que paga el cliente por el envío y si llega al mínimo. Con envío gratis
+ * desde un monto, un pedido que lo alcanza no paga envío. Sin monto, la
+ * tarifa de la zona.
+ */
+export function deliveryQuote(
+  zone: {
+    fee: number;
+    minOrderAmount: number | null;
+    freeShippingFrom: number | null;
+  },
+  orderAmount?: number,
+) {
+  if (orderAmount === undefined) {
+    return { fee: zone.fee, meetsMinimum: null, freeShippingApplied: false };
+  }
+  const free =
+    zone.freeShippingFrom !== null && orderAmount >= zone.freeShippingFrom;
+  return {
+    fee: free ? 0 : zone.fee,
+    meetsMinimum:
+      zone.minOrderAmount === null || orderAmount >= zone.minOrderAmount,
+    freeShippingApplied: free,
   };
 }
 
@@ -707,7 +926,9 @@ export function zoneView(zone: ZoneRow) {
  * No es un error: es una decisión del dueño que la pantalla le explica.
  */
 export function overlapsOf(zones: ZoneRow[]) {
-  const active = zones.filter((z) => z.active).sort(compareZonePrecedence);
+  const active = zones
+    .filter((z) => z.active && z.geometry !== null)
+    .sort(compareZonePrecedence);
   const pairs: { zoneId: string; otherZoneId: string; winnerId: string }[] = [];
   for (let i = 0; i < active.length; i++) {
     for (let j = i + 1; j < active.length; j++) {

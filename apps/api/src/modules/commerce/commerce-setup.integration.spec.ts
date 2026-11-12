@@ -399,249 +399,312 @@ describe('Flikker Commerce — onboarding de la tienda (integration)', () => {
     });
   });
 
-  describe('paso 3 — zonas de reparto', () => {
+  describe('paso 3 — barrios de reparto', () => {
     let biz: string;
     let owner: string;
+    let ids: Record<string, string>;
+
+    const save = (items: unknown[], userId = owner, businessId = biz) =>
+      http()
+        .put('/commerce/neighborhood-zones')
+        .set(as(userId, businessId))
+        .send({ cityId: 'uy-montevideo', items });
+    const coverage = (lat: number, lng: number, orderAmount?: number) =>
+      http()
+        .post('/commerce/coverage')
+        .set(as(owner, biz))
+        .send({
+          lat,
+          lng,
+          ...(orderAmount !== undefined ? { orderAmount } : {}),
+        });
 
     beforeAll(async () => {
-      ({ biz, owner } = await enabledStore('zones'));
+      ({ biz, owner } = await enabledStore('barrios'));
       await http()
         .patch('/commerce/identity')
         .set(as(owner, biz))
-        .send(identity('zones'))
+        .send(identity('barrios'))
         .expect(200);
       await http()
         .patch('/commerce/delivery-modes')
         .set(as(owner, biz))
         .send({ deliveryEnabled: true })
         .expect(200);
+      const res = await http()
+        .get('/commerce/neighborhoods')
+        .set(as(owner, biz))
+        .expect(200);
+      expect(res.body.city).toMatchObject({
+        id: 'uy-montevideo',
+        name: 'Montevideo',
+      });
+      expect(res.body.neighborhoods.features).toHaveLength(62);
+      // El local (Av. Brasil 2800) queda en Pocitos.
+      ids = Object.fromEntries(
+        (
+          res.body.neighborhoods.features as {
+            properties: { id: string; name: string };
+          }[]
+        ).map((f) => [f.properties.name, f.properties.id]),
+      );
+      expect(res.body.storeNeighborhoodId).toBe(ids['Pocitos']);
     });
 
-    it('zona por radio: la geometría la calcula el backend, no el cliente', async () => {
-      const res = await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({
-          name: 'Cerca',
-          kind: 'RADIUS',
-          radiusMeters: 1500,
-          // Basura del cliente: se ignora para un radio.
-          geometry: square(10, 10),
+    it('elegir barrios con tarifa común y tarifas propias; se guarda en el backend', async () => {
+      const res = await save([
+        {
+          neighborhoodId: ids['Pocitos'],
           fee: 80,
           minOrderAmount: 400,
           etaMinMinutes: 20,
           etaMaxMinutes: 35,
-          freeShippingFrom: 1500,
-        })
-        .expect(201);
-      const zone = res.body.zones.find(
-        (z: { name: string }) => z.name === 'Cerca',
+        },
+        {
+          neighborhoodId: ids['Punta Carretas'],
+          fee: 80,
+          freeShippingFrom: 2000,
+        },
+        { neighborhoodId: ids['Cordón'], fee: 120 },
+        { neighborhoodId: ids['Centro'], fee: 140 },
+      ]).expect(200);
+      expect(res.body.selection).toHaveLength(4);
+      expect(res.body.selection).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: 'Cordón', fee: 120 }),
+          expect.objectContaining({
+            name: 'Pocitos',
+            fee: 80,
+            minOrderAmount: 400,
+          }),
+        ]),
       );
-      expect(zone).toMatchObject({
-        kind: 'RADIUS',
-        centerLat: STORE.lat,
-        radiusMeters: 1500,
-        fee: 80,
-        minOrderAmount: 400,
-        freeShippingFrom: 1500,
-        active: true,
-        priority: 0,
+      const reload = await http()
+        .get('/commerce/neighborhoods')
+        .set(as(owner, biz))
+        .expect(200);
+      expect(reload.body.selection).toHaveLength(4);
+      await http()
+        .post('/commerce/steps/3/complete')
+        .set(as(owner, biz))
+        .expect(200);
+    });
+
+    it('checkout: identifica el barrio, aplica tarifa, mínimo y envío gratis', async () => {
+      const pocitos = await coverage(-34.9105, -56.1505, 300).expect(200);
+      expect(pocitos.body).toMatchObject({
+        covered: true,
+        neighborhood: { name: 'Pocitos' },
+        zone: { fee: 80, minOrderAmount: 400 },
+        quote: { fee: 80, meetsMinimum: false, freeShippingApplied: false },
       });
-      expect(zone.geometry.coordinates[0]).toHaveLength(65);
+      const freeShipping = await coverage(-34.9235, -56.159, 2500).expect(200);
+      expect(freeShipping.body.quote).toEqual({
+        fee: 0,
+        meetsMinimum: true,
+        freeShippingApplied: true,
+      });
+      const centro = await coverage(-34.9036, -56.1866).expect(200);
+      expect(centro.body).toMatchObject({
+        covered: true,
+        neighborhood: { name: 'Centro' },
+        zone: { fee: 140 },
+      });
     });
 
-    it('zona dibujada: valida geometría y la guarda normalizada', async () => {
+    it('barrio no elegido → fuera de cobertura (diciendo cuál es); fuera de la ciudad → también', async () => {
+      const ciudadVieja = await coverage(-34.9067, -56.199).expect(200);
+      expect(ciudadVieja.body).toMatchObject({
+        covered: false,
+        reason: 'NEIGHBORHOOD_NOT_COVERED',
+        neighborhood: { name: 'Ciudad Vieja' },
+        zone: null,
+      });
+      const sea = await coverage(-34.93, -56.17).expect(200);
+      expect(sea.body).toMatchObject({
+        covered: false,
+        reason: 'OUTSIDE_CITY',
+      });
+    });
+
+    it('deseleccionar un barrio lo saca de la cobertura (archiva, no borra)', async () => {
+      await save([
+        { neighborhoodId: ids['Pocitos'], fee: 80 },
+        { neighborhoodId: ids['Punta Carretas'], fee: 80 },
+        { neighborhoodId: ids['Cordón'], fee: 120 },
+      ]).expect(200);
+      const centro = await coverage(-34.9036, -56.1866).expect(200);
+      expect(centro.body.reason).toBe('NEIGHBORHOOD_NOT_COVERED');
+      const archived = await prisma.commerceDeliveryZone.findFirst({
+        where: { businessId: biz, neighborhoodId: ids['Centro'] },
+      });
+      expect(archived?.archivedAt).not.toBeNull();
+      // Volver a elegirlo lo trae con la tarifa nueva, sin duplicar filas activas.
+      await save([
+        { neighborhoodId: ids['Pocitos'], fee: 80 },
+        { neighborhoodId: ids['Centro'], fee: 150 },
+      ]).expect(200);
+      expect(
+        (await coverage(-34.9036, -56.1866).expect(200)).body.zone.fee,
+      ).toBe(150);
+      expect(
+        await prisma.commerceDeliveryZone.count({
+          where: { businessId: biz, archivedAt: null, kind: 'NEIGHBORHOOD' },
+        }),
+      ).toBe(2);
+    });
+
+    it('no se pueden pintar áreas: barrio inexistente, repetido, otra ciudad o tarifas inválidas', async () => {
+      await save([{ neighborhoodId: 'mvd-999', fee: 80 }]).expect(400);
+      await save([
+        { neighborhoodId: ids['Pocitos'], fee: 80 },
+        { neighborhoodId: ids['Pocitos'], fee: 90 },
+      ]).expect(400);
+      await http()
+        .put('/commerce/neighborhood-zones')
+        .set(as(owner, biz))
+        .send({ cityId: 'ar-buenos-aires', items: [] })
+        .expect(400);
+      await save([{ neighborhoodId: ids['Pocitos'], fee: -1 }]).expect(400);
+      await save([{ neighborhoodId: ids['Pocitos'], fee: 10.555 }]).expect(400);
+      await save([
+        {
+          neighborhoodId: ids['Pocitos'],
+          fee: 10,
+          etaMinMinutes: 50,
+          etaMaxMinutes: 20,
+        },
+      ]).expect(400);
+      // El editor viejo ya no crea zonas.
       await http()
         .post('/commerce/zones')
         .set(as(owner, biz))
-        .send({
-          name: 'Moño',
-          kind: 'POLYGON',
-          geometry: {
-            type: 'Polygon',
-            coordinates: [
-              [
-                [-56.16, -34.92],
-                [-56.15, -34.91],
-                [-56.15, -34.92],
-                [-56.16, -34.91],
-              ],
-            ],
-          },
-          fee: 100,
-        })
-        .expect(400)
-        .expect((r) => expect(r.body.message).toContain('se cruza'));
+        .send({ name: 'X', kind: 'RADIUS', radiusMeters: 1000, fee: 10 })
+        .expect(409);
+    });
 
-      const res = await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({
-          name: 'Punta Carretas',
-          kind: 'POLYGON',
-          geometry: square(STORE.lat - 0.01, STORE.lng),
-          fee: 120,
-        })
-        .expect(201);
-      const zone = res.body.zones.find(
-        (z: { name: string }) => z.name === 'Punta Carretas',
+    it('otro negocio no ve ni cambia esta selección; OPERATOR no configura', async () => {
+      const intruder = await enabledStore('barrios-intruder');
+      const theirs = await http()
+        .get('/commerce/neighborhoods')
+        .set(as(intruder.owner, intruder.biz))
+        .expect(200);
+      expect(theirs.body.selection).toEqual([]);
+      await http()
+        .get('/commerce/neighborhoods')
+        .set(as(owner, intruder.biz))
+        .expect(403);
+      const operator = await user('barrios-op', biz, MembershipRole.OPERATOR);
+      await save([{ neighborhoodId: ids['Pocitos'], fee: 1 }], operator).expect(
+        403,
       );
-      expect(zone.priority).toBe(1);
-      expect(res.body.overlaps).toEqual([
-        expect.objectContaining({ winnerId: res.body.zones[0].id }),
-      ]);
+      expect(
+        (await coverage(-34.9105, -56.1505).expect(200)).body.zone.fee,
+      ).toBe(80);
     });
 
-    it('tarifas y pedidos mínimos: sin negativos, dos decimales, mínimo ≤ máximo', async () => {
-      const base = { name: 'Rara', kind: 'RADIUS', radiusMeters: 800 };
+    it('un local sin datos de barrios para su ciudad: aviso claro, sin inventar límites', async () => {
+      const far = await enabledStore('barrios-far');
       await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({ ...base, fee: -1 })
-        .expect(400);
-      await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({ ...base, fee: 10.555 })
-        .expect(400);
-      await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({ ...base, fee: 50, minOrderAmount: -5 })
-        .expect(400);
-      await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({ ...base, fee: 50, etaMinMinutes: 50, etaMaxMinutes: 20 })
-        .expect(400);
-      await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({ ...base, fee: 50, radiusMeters: 50 })
-        .expect(400);
-      await http()
-        .post('/commerce/zones')
-        .set(as(owner, biz))
-        .send({ ...base, name: 'cerca', fee: 50 })
-        .expect(400);
+        .patch('/commerce/identity')
+        .set(as(far.owner, far.biz))
+        .send({ latitude: -34.9085, longitude: -54.9584 }) // Punta del Este
+        .expect(200);
+      const res = await http()
+        .get('/commerce/neighborhoods')
+        .set(as(far.owner, far.biz))
+        .expect(200);
+      expect(res.body).toMatchObject({
+        city: null,
+        reason: 'NO_DATA_FOR_CITY',
+        neighborhoods: null,
+      });
+      await save(
+        [{ neighborhoodId: ids['Pocitos'], fee: 80 }],
+        far.owner,
+        far.biz,
+      )
+        .expect(400)
+        .expect((r) =>
+          expect(r.body.message).toContain('no corresponden a la ubicación'),
+        );
     });
+  });
 
-    it('superposición: la de arriba gana; reordenar cambia la tarifa de forma determinística', async () => {
-      const inBoth = { lat: STORE.lat - 0.008, lng: STORE.lng };
-      const first = await http()
+  describe('compatibilidad con zonas del editor anterior', () => {
+    it('siguen cubriendo hasta pasar a barrios; la propuesta trae su tarifa; al guardar se archivan', async () => {
+      const { biz, owner } = await enabledStore('legacy');
+      await http()
+        .patch('/commerce/identity')
+        .set(as(owner, biz))
+        .send(identity('legacy'))
+        .expect(200);
+      await http()
+        .patch('/commerce/delivery-modes')
+        .set(as(owner, biz))
+        .send({ deliveryEnabled: true })
+        .expect(200);
+      const store = await prisma.commerceStore.findUniqueOrThrow({
+        where: { businessId: biz },
+      });
+      // Zona vieja guardada antes del cambio: un cuadrado sobre Pocitos.
+      await prisma.commerceDeliveryZone.create({
+        data: {
+          businessId: biz,
+          storeId: store.id,
+          name: 'Zona vieja',
+          kind: 'POLYGON',
+          geometry: square(STORE.lat, STORE.lng, 0.004),
+          color: '#5C6BC0',
+          fee: 95,
+        },
+      });
+      const before = await http()
         .post('/commerce/coverage')
         .set(as(owner, biz))
-        .send(inBoth)
+        .send({ lat: STORE.lat, lng: STORE.lng })
         .expect(200);
-      expect(first.body).toMatchObject({
+      expect(before.body).toMatchObject({
         covered: true,
-        zone: { name: 'Cerca', fee: 80 },
+        zone: { name: 'Zona vieja', fee: 95 },
       });
 
-      const zones = (
-        await http().get('/commerce/zones').set(as(owner, biz)).expect(200)
-      ).body.zones as { id: string; name: string }[];
-      await http()
-        .post('/commerce/zones/reorder')
+      const suggestion = await http()
+        .get('/commerce/neighborhood-zones/legacy-suggestion')
         .set(as(owner, biz))
-        .send({ zoneIds: [...zones].reverse().map((z) => z.id) })
         .expect(200);
+      expect(suggestion.body.cityId).toBe('uy-montevideo');
+      const pocitos = (
+        suggestion.body.items as {
+          name: string;
+          fee: number;
+          neighborhoodId: string;
+        }[]
+      ).find((i) => i.name === 'Pocitos');
+      expect(pocitos).toMatchObject({ fee: 95, fromZone: 'Zona vieja' });
+
+      await http()
+        .put('/commerce/neighborhood-zones')
+        .set(as(owner, biz))
+        .send({
+          cityId: 'uy-montevideo',
+          items: [{ neighborhoodId: pocitos!.neighborhoodId, fee: 95 }],
+        })
+        .expect(200);
+      const old = await prisma.commerceDeliveryZone.findFirstOrThrow({
+        where: { businessId: biz, name: 'Zona vieja' },
+      });
+      expect(old.archivedAt).not.toBeNull();
       const after = await http()
         .post('/commerce/coverage')
         .set(as(owner, biz))
-        .send(inBoth)
+        .send({ lat: STORE.lat, lng: STORE.lng })
         .expect(200);
-      expect(after.body.zone.name).toBe('Punta Carretas');
-
-      await http()
-        .post('/commerce/zones/reorder')
-        .set(as(owner, biz))
-        .send({ zoneIds: [zones[0].id] })
-        .expect(400);
-      const outside = await http()
-        .post('/commerce/coverage')
-        .set(as(owner, biz))
-        .send({ lat: -34.7, lng: -55.9 })
-        .expect(200);
-      expect(outside.body).toEqual({
-        covered: false,
-        reason: 'OUTSIDE_ZONES',
-        zone: null,
+      expect(after.body).toMatchObject({
+        covered: true,
+        neighborhood: { name: 'Pocitos' },
+        zone: { fee: 95 },
       });
-    });
-
-    it('editar, desactivar y eliminar (archiva, no borra)', async () => {
-      const zones = (
-        await http().get('/commerce/zones').set(as(owner, biz)).expect(200)
-      ).body.zones as { id: string; name: string }[];
-      const target = zones.find((z) => z.name === 'Punta Carretas')!;
-      const edited = await http()
-        .patch(`/commerce/zones/${target.id}`)
-        .set(as(owner, biz))
-        .send({ fee: 150, active: false, name: 'Punta Carretas Sur' })
-        .expect(200);
-      expect(
-        edited.body.zones.find((z: { id: string }) => z.id === target.id),
-      ).toMatchObject({
-        fee: 150,
-        active: false,
-        name: 'Punta Carretas Sur',
-      });
-      await http()
-        .delete(`/commerce/zones/${target.id}`)
-        .set(as(owner, biz))
-        .expect(200);
-      const row = await prisma.commerceDeliveryZone.findUniqueOrThrow({
-        where: { id: target.id },
-      });
-      expect(row.archivedAt).not.toBeNull();
-      const list = await http()
-        .get('/commerce/zones')
-        .set(as(owner, biz))
-        .expect(200);
-      expect(list.body.zones.map((z: { id: string }) => z.id)).not.toContain(
-        target.id,
-      );
-      await http()
-        .patch(`/commerce/zones/${target.id}`)
-        .set(as(owner, biz))
-        .send({ fee: 1 })
-        .expect(404);
-    });
-
-    it('otro negocio no ve ni toca estas zonas', async () => {
-      const intruder = await enabledStore('zones-intruder');
-      const zones = (
-        await http().get('/commerce/zones').set(as(owner, biz)).expect(200)
-      ).body.zones as { id: string }[];
-      await http()
-        .patch(`/commerce/zones/${zones[0].id}`)
-        .set(as(intruder.owner, intruder.biz))
-        .send({ fee: 0 })
-        .expect(404);
-      await http()
-        .delete(`/commerce/zones/${zones[0].id}`)
-        .set(as(intruder.owner, intruder.biz))
-        .expect(404);
-      const theirs = await http()
-        .get('/commerce/zones')
-        .set(as(intruder.owner, intruder.biz))
-        .expect(200);
-      expect(theirs.body.zones).toEqual([]);
-      // Y el dueño de este negocio no entra al otro por header.
-      await http()
-        .get('/commerce/zones')
-        .set(as(owner, intruder.biz))
-        .expect(403);
-    });
-
-    it('OPERATOR no configura zonas', async () => {
-      const operator = await user('zones-op', biz, MembershipRole.OPERATOR);
-      await http()
-        .post('/commerce/zones')
-        .set(as(operator, biz))
-        .send({ name: 'Op', kind: 'RADIUS', radiusMeters: 500, fee: 10 })
-        .expect(403);
     });
   });
 
@@ -658,11 +721,21 @@ describe('Flikker Commerce — onboarding de la tienda (integration)', () => {
         .set(as(owner, biz))
         .send({ pickupEnabled: true, deliveryEnabled: true })
         .expect(200);
-      await http()
-        .post('/commerce/zones')
+      const nbs = await http()
+        .get('/commerce/neighborhoods')
         .set(as(owner, biz))
-        .send({ name: 'Todo', kind: 'RADIUS', radiusMeters: 3000, fee: 90 })
-        .expect(201);
+        .expect(200);
+      const pocitosId = (
+        nbs.body.neighborhoods.features as {
+          properties: { id: string; name: string };
+        }[]
+      ).find((f) => f.properties.name === 'Pocitos')!.properties.id;
+      const saveNb = (items: unknown[]) =>
+        http()
+          .put('/commerce/neighborhood-zones')
+          .set(as(owner, biz))
+          .send({ cityId: 'uy-montevideo', items });
+      await saveNb([{ neighborhoodId: pocitosId, fee: 90 }]).expect(200);
       await http()
         .patch('/commerce/operation')
         .set(as(owner, biz))
@@ -706,22 +779,14 @@ describe('Flikker Commerce — onboarding de la tienda (integration)', () => {
         .send({ pickupEnabled: false, deliveryEnabled: false })
         .expect(400);
       expect(broken.body.message).toContain('quedaría incompleta');
-      const zones = (
-        await http().get('/commerce/zones').set(as(owner, biz)).expect(200)
-      ).body.zones as { id: string }[];
-      await http()
-        .delete(`/commerce/zones/${zones[0].id}`)
-        .set(as(owner, biz))
-        .expect(400);
+      // Con delivery, no puede quedar sin barrios; sin delivery, sí.
+      await saveNb([]).expect(400);
       await http()
         .patch('/commerce/delivery-modes')
         .set(as(owner, biz))
         .send({ deliveryEnabled: false })
         .expect(200);
-      await http()
-        .delete(`/commerce/zones/${zones[0].id}`)
-        .set(as(owner, biz))
-        .expect(200);
+      await saveNb([]).expect(200);
 
       const store = await prisma.commerceStore.findUniqueOrThrow({
         where: { businessId: biz },
