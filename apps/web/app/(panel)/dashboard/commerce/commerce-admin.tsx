@@ -44,6 +44,13 @@ export default function CommerceAdmin({ view }: { view: CommerceView }) {
                 <li key={blocker.code}>{blocker.message}</li>
               ))}
             </ul>
+            <p className="mt-3 text-xs text-[color:var(--panel-text-muted)]">
+              Podés desactivar la tienda online cuando quieras desde{" "}
+              <Link href="/dashboard/settings/modulos" className="font-semibold text-[color:var(--panel-accent)] hover:underline">
+                Configuración → Módulos
+              </Link>
+              . No se borra nada.
+            </p>
           </div>
         </div>
       </Card>

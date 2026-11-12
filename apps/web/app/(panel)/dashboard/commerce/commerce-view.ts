@@ -50,7 +50,81 @@ export interface CommerceView {
     timezone: string;
     branches: CommerceBranch[];
   };
-  store: Record<string, unknown> | null;
+  store: CommerceStoreFields | null;
+  zones: CommerceZone[];
+  overlaps: ZoneOverlap[];
+  steps: { step: number; title: string; complete: boolean; problems: string[] }[];
+  /** `mitienda.<storeDomain>` */
+  storeDomain: string;
+  suggestedSubdomain: string;
+}
+
+export interface TimeInterval {
+  open: string;
+  close: string;
+}
+export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+export type WeeklyHours = Partial<Record<Weekday, TimeInterval[]>>;
+
+export interface CommerceStoreFields {
+  publicName: string | null;
+  description: string | null;
+  logoUrl: string | null;
+  coverImageUrl: string | null;
+  primaryColor: string | null;
+  secondaryColor: string | null;
+  phone: string | null;
+  email: string | null;
+  branchId: string | null;
+  addressLine: string | null;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  currency: string | null;
+  timezone: string | null;
+  subdomain: string | null;
+  pickupEnabled: boolean;
+  deliveryEnabled: boolean;
+  orderHours: WeeklyHours | null;
+  pickupHours: WeeklyHours | null;
+  deliveryHours: WeeklyHours | null;
+  closedDates: string[] | null;
+  prepTimeMinutes: number | null;
+  scheduledOrdersEnabled: boolean;
+  minOrderAmount: number | null;
+  buyerInstructions: string | null;
+  operationalContact: string | null;
+  cancellationPolicy: string | null;
+  maxConcurrentOrders: number | null;
+  paymentIntent: { mercadoPago?: boolean; cash?: boolean; custom?: boolean } | null;
+}
+
+export type Position = [number, number];
+
+export interface CommerceZone {
+  id: string;
+  name: string;
+  kind: "RADIUS" | "POLYGON";
+  centerLat: number | null;
+  centerLng: number | null;
+  radiusMeters: number | null;
+  geometry: { type: "Polygon"; coordinates: Position[][] };
+  color: string;
+  fee: number;
+  minOrderAmount: number | null;
+  etaMinMinutes: number | null;
+  etaMaxMinutes: number | null;
+  freeShippingFrom: number | null;
+  active: boolean;
+  priority: number;
+}
+
+export interface ZoneOverlap {
+  zoneId: string;
+  otherZoneId: string;
+  winnerId: string;
 }
 
 export type CommerceScreen = "presentation" | "setup" | "admin";

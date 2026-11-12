@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useIsOwnerOrAdmin } from "@/app/(panel)/role-context";
 import { useIsCheckinV2 } from "@/app/(panel)/experience-context";
-import { Building2, CreditCard, ShieldCheck } from "lucide-react";
+import { Building2, CreditCard, LayoutGrid, ShieldCheck } from "lucide-react";
 
 /**
  * Barra de Configuración.
@@ -33,6 +33,13 @@ const TABS = [
     label: "Suscripción",
     managersOnly: true,
   },
+  // Qué módulos usa el negocio (Beneficios, Pass, Commerce). Solo Check-in V2
+  // y solo para quien puede cambiarlos: el backend rechaza al resto.
+  {
+    href: "/dashboard/settings/modulos",
+    label: "Módulos",
+    managersOnly: true,
+  },
   // Topes de envíos y costos. Cualquier miembro la ve (todos tienen que
   // poder entender por qué algo no salió); solo el dueño la cambia.
   {
@@ -50,10 +57,12 @@ export function resolveSettingsTabs(isCheckinV2: boolean, canManage: boolean) {
         [
           "/dashboard/settings",
           "/dashboard/settings/suscripcion",
+          "/dashboard/settings/modulos",
           "/dashboard/settings/politicas",
-        ].includes(tab.href),
+        ].includes(tab.href) &&
+        (tab.href !== "/dashboard/settings/modulos" || canManage),
       )
-    : TABS;
+    : TABS.filter((tab) => tab.href !== "/dashboard/settings/modulos");
 
   return isCheckinV2
     ? availableTabs
@@ -104,6 +113,8 @@ export default function SettingsTabs() {
             {isCheckinV2 ? (
               tab.href === "/dashboard/settings" ? (
                 <Building2 className="h-4 w-4" aria-hidden="true" />
+              ) : tab.href === "/dashboard/settings/modulos" ? (
+                <LayoutGrid className="h-4 w-4" aria-hidden="true" />
               ) : tab.href === "/dashboard/settings/politicas" ? (
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               ) : (
