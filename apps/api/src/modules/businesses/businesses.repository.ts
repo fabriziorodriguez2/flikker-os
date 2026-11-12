@@ -83,6 +83,13 @@ export class BusinessesRepository {
     return this.prisma.business.findUnique({ where: { id } });
   }
 
+  findCommerceNav(businessId: string) {
+    return this.prisma.commerceStore.findUnique({
+      where: { businessId },
+      select: { status: true, introSeenAt: true, setupStep: true },
+    });
+  }
+
   findBrandProfile(id: string) {
     return this.prisma.business.findUnique({
       where: { id },

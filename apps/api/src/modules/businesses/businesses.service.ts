@@ -236,7 +236,18 @@ export class BusinessesService {
   async findCurrent(businessId: string) {
     const business = await this.repository.findById(businessId);
     if (!business) throw new NotFoundException('Business not found');
-    return business;
+    // Estado de Flikker Commerce para el sidebar (destaque "Nuevo",
+    // onboarding en curso o administración). Solo estado: ningún dato de la
+    // tienda viaja acá.
+    const commerce = await this.repository.findCommerceNav(businessId);
+    return {
+      ...business,
+      commerce: {
+        status: commerce?.status ?? 'DISABLED',
+        introSeen: Boolean(commerce?.introSeenAt),
+        setupStep: commerce?.setupStep ?? 1,
+      },
+    };
   }
 
   /**

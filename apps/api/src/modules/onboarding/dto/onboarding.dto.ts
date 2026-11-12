@@ -73,6 +73,15 @@ export class OnboardingProgramDto {
   @IsOptional()
   @IsBoolean()
   feedbackBonusEnabled?: boolean;
+
+  /**
+   * Opción "Flikker completo": además de beneficios y sellos, activa
+   * Flikker Commerce (queda en configuración). false = el dueño volvió a
+   * elegir sin Commerce: se desactiva sin borrar nada. Omitido = no se toca.
+   */
+  @IsOptional()
+  @IsBoolean()
+  includeCommerce?: boolean;
 }
 
 export class OnboardingBenefitItemDto {

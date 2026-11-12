@@ -42,6 +42,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { IntelligenceModule } from './modules/intelligence/intelligence.module';
 import { PolicyModule } from './modules/policy/policy.module';
+import { CommerceModule } from './modules/commerce/commerce.module';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 
 @Module({
@@ -88,6 +89,7 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
     OnboardingModule,
     IntelligenceModule,
     PolicyModule,
+    CommerceModule,
   ],
   controllers: [AppController],
 })

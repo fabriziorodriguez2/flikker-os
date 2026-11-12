@@ -5,6 +5,7 @@ import { BenefitsModule } from '../benefits/benefits.module';
 import { RetentionV2Module } from '../retention-v2/retention-v2.module';
 import { PlansModule } from '../plans/plans.module';
 import { DomainEventsModule } from '../domain-events/domain-events.module';
+import { CommerceModule } from '../commerce/commerce.module';
 import { OnboardingController } from './onboarding.controller';
 import { OnboardingService } from './onboarding.service';
 import { RegistrationCompletedService } from './registration-completed.service';
@@ -28,6 +29,7 @@ import { SubscriptionPaidNotificationService } from '../webhooks/subscription-pa
     RetentionV2Module,
     PlansModule,
     DomainEventsModule,
+    CommerceModule,
   ],
   controllers: [OnboardingController],
   providers: [

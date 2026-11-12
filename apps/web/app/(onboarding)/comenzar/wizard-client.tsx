@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   Stamp,
+  Store,
   Trash2,
 } from "lucide-react";
 import LoyaltyCard from "@/components/public/loyalty-card";
@@ -64,7 +65,12 @@ export const BENEFIT_TYPES = [
 ] as const;
 
 const TOTAL_STEPS = 2;
-type ProgramMode = "benefits" | "benefits_stamps" | null;
+/**
+ * Configuraciones iniciales, no tres productos distintos: "full" es el
+ * mismo programa de sellos más Flikker Commerce en configuración. Cada
+ * módulo se puede prender o apagar después desde Configuración.
+ */
+type ProgramMode = "benefits" | "benefits_stamps" | "full" | null;
 
 interface OnboardingState {
   businessId: string | null;
@@ -161,7 +167,10 @@ export default function WizardClient() {
   }, [boot]);
 
   useEffect(() => {
-    if (step === 3 && !booting) void finishOnboarding();
+    if (step === 3 && !booting)
+      void finishOnboarding(
+        mode === "full" ? "/dashboard/commerce" : "/dashboard",
+      );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, booting]);
 
@@ -206,18 +215,21 @@ export default function WizardClient() {
         rewardType,
         stampsRequired: stamps,
         feedbackBonusEnabled: feedbackBonus,
+        // false también importa: si volvió atrás y sacó Commerce, se apaga
+        // (sin borrar nada) en el backend.
+        includeCommerce: mode === "full",
       });
-      await finishOnboarding();
+      await finishOnboarding(mode === "full" ? "/dashboard/commerce" : "/dashboard");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Error inesperado.");
       setSaving(false);
     }
   }
 
-  async function finishOnboarding() {
+  async function finishOnboarding(destination = "/dashboard") {
     await post("complete");
     await fetch("/api/auth/sync-session", { method: "POST" });
-    router.push("/dashboard");
+    router.push(destination);
     router.refresh();
   }
 
@@ -420,14 +432,14 @@ export default function WizardClient() {
         step={2}
         totalSteps={TOTAL_STEPS}
         title="¿Cómo querés que tus clientes vuelvan?"
-        subtitle="Elegí cómo empezar. Las dos opciones incluyen beneficios y se pueden ajustar después."
+        subtitle="Elegí cómo empezar. Todas incluyen beneficios y podés prender o apagar cada parte después, desde Configuración."
         onBack={() => setStep(1)}
         onNext={() => setProgramSetupOpen(true)}
         nextDisabled={mode === null}
         saving={saving}
         error={error}
       >
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <ProgramChoice
             selected={mode === "benefits"}
             icon={Gift}
@@ -470,6 +482,26 @@ export default function WizardClient() {
               <p className="mt-2 text-xs font-semibold text-[#596174]">
                 5 visitas → premio
               </p>
+            </div>
+          </ProgramChoice>
+          <ProgramChoice
+            selected={mode === "full"}
+            icon={Store}
+            title="Flikker completo"
+            badge="Nuevo"
+            description="Beneficios, tarjeta de sellos y tu propia tienda online para recibir pedidos."
+            help="Primero armás la tarjeta; la tienda la configurás después, a tu ritmo. No se publica hasta que esté lista para vender."
+            onClick={() => setMode("full")}
+          >
+            <div className="flex flex-wrap gap-2">
+              {["Beneficios", "Sellos", "Tienda online"].map((part) => (
+                <span
+                  key={part}
+                  className="rounded-lg border border-[#E3E5F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#596174]"
+                >
+                  {part}
+                </span>
+              ))}
             </div>
           </ProgramChoice>
         </div>
@@ -585,7 +617,11 @@ export default function WizardClient() {
       step={2}
       totalSteps={TOTAL_STEPS}
       title="Configurá tu tarjeta de sellos"
-      subtitle="Definí la recompensa y la cantidad de visitas. Podés cambiarlo después."
+      subtitle={
+        mode === "full"
+          ? "Definí la recompensa y la cantidad de visitas. Después seguimos con tu tienda online."
+          : "Definí la recompensa y la cantidad de visitas. Podés cambiarlo después."
+      }
       onBack={() => setProgramSetupOpen(false)}
       onNext={() => void finishBenefitsAndStamps()}
       nextDisabled={rewardTitle.trim().length < 2}
@@ -797,12 +833,15 @@ function ProgramChoice({
   title,
   description,
   help,
+  badge,
   onClick,
   children,
 }: {
   selected: boolean;
   icon: typeof Gift;
   title: string;
+  /** Etiqueta chica junto al título (p. ej. "Nuevo"). */
+  badge?: string;
   description: string;
   help: string;
   onClick: () => void;
@@ -823,7 +862,14 @@ function ProgramChoice({
       <span className="flex h-11 w-11 items-center justify-center rounded-[12px] bg-[#EEF0FB] text-[#5C6BC0]">
         <Icon className="h-5 w-5" />
       </span>
-      <h2 className="mt-4 pr-20 text-base font-bold text-[#202333]">{title}</h2>
+      <h2 className="mt-4 flex items-center gap-2 pr-20 text-base font-bold text-[#202333]">
+        {title}
+        {badge && !selected ? (
+          <span className="rounded-full bg-[#EEF0FB] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#5C6BC0]">
+            {badge}
+          </span>
+        ) : null}
+      </h2>
       <p className="mt-2 text-sm leading-6 text-[#6F7689]">{description}</p>
       <div className="mt-5">{children}</div>
       <p className="mt-auto border-t border-[#E3E5F0] pt-4 text-xs leading-5 text-[#7B8295]">

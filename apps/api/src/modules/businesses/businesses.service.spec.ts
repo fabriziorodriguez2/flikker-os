@@ -74,6 +74,7 @@ const mockRepository = {
   findAllForUser: jest.fn(),
   findMembershipStatus: jest.fn(),
   findById: jest.fn(),
+  findCommerceNav: jest.fn().mockResolvedValue(null),
   findBySlug: jest.fn(),
   findBrandProfile: jest.fn(),
   update: jest.fn(),
@@ -261,6 +262,12 @@ describe('BusinessesService', () => {
       const result = await service.findCurrent(BUSINESS_ID);
       expect(result.id).toBe(BUSINESS_ID);
       expect(mockRepository.findById).toHaveBeenCalledWith(BUSINESS_ID);
+      // Sin fila de Commerce: el módulo figura desactivado, sin datos de la tienda.
+      expect(result.commerce).toEqual({
+        status: 'DISABLED',
+        introSeen: false,
+        setupStep: 1,
+      });
     });
 
     it('throws NotFoundException if business does not exist', async () => {

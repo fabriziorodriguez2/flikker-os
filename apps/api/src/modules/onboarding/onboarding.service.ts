@@ -19,6 +19,8 @@ import { RetentionV2BootstrapService } from '../retention-v2/retention-v2-bootst
 import { PlansService } from '../plans/plans.service';
 import { RegistrationCompletedService } from './registration-completed.service';
 import { SubscriptionPaidNotificationService } from '../webhooks/subscription-paid-notification.service';
+import { CommerceService } from '../commerce/commerce.service';
+import { isModuleEnabled } from '../commerce/commerce-status';
 import { ONBOARDING_DEFAULTS } from './onboarding.defaults';
 import { GoogleUrlError, normalizeGoogleBusinessUrl } from './google-url';
 import type {
@@ -61,6 +63,7 @@ export class OnboardingService {
     private readonly plans: PlansService,
     private readonly registrationCompleted: RegistrationCompletedService,
     private readonly subscriptionPaidNotification: SubscriptionPaidNotificationService,
+    private readonly commerce: CommerceService,
   ) {}
 
   /** El negocio que este usuario está onboardeando, si hay alguno. */
@@ -118,27 +121,34 @@ export class OnboardingService {
     const draft = await this.findDraft(userId);
     if (!draft) return { businessId: null, completed: false, steps: {} };
 
-    const [settings, reward, source, benefitCount] = await Promise.all([
-      this.prisma.retentionSettings.findUnique({
-        where: { businessId: draft.id },
-        select: {
-          rewardGoalsEnabled: true,
-          rewardGoalMinVisits: true,
-          rewardGoalFeedbackBonusEnabled: true,
-        },
-      }),
-      this.prisma.retentionIncentiveDefinition.findFirst({
-        where: { businessId: draft.id, rewardGoalEligible: true, active: true },
-        select: { name: true, benefitId: true },
-      }),
-      this.prisma.visitSource.findFirst({
-        where: { businessId: draft.id, isDefault: true },
-        select: { token: true },
-      }),
-      this.prisma.benefit.count({ where: { businessId: draft.id } }),
-    ]);
+    const [settings, reward, source, benefitCount, commerce] =
+      await Promise.all([
+        this.prisma.retentionSettings.findUnique({
+          where: { businessId: draft.id },
+          select: {
+            rewardGoalsEnabled: true,
+            rewardGoalMinVisits: true,
+            rewardGoalFeedbackBonusEnabled: true,
+          },
+        }),
+        this.prisma.retentionIncentiveDefinition.findFirst({
+          where: {
+            businessId: draft.id,
+            rewardGoalEligible: true,
+            active: true,
+          },
+          select: { name: true, benefitId: true },
+        }),
+        this.prisma.visitSource.findFirst({
+          where: { businessId: draft.id, isDefault: true },
+          select: { token: true },
+        }),
+        this.prisma.benefit.count({ where: { businessId: draft.id } }),
+        this.commerce.navState(draft.id),
+      ]);
 
     const hasStampsCard = Boolean(settings?.rewardGoalsEnabled && reward);
+    const hasCommerce = isModuleEnabled(commerce.status);
 
     return {
       businessId: draft.id,
@@ -153,9 +163,11 @@ export class OnboardingService {
       program: {
         mode: !draft.retentionProgramDecided
           ? null
-          : hasStampsCard
-            ? ('benefits_stamps' as const)
-            : ('benefits' as const),
+          : hasStampsCard && hasCommerce
+            ? ('full' as const)
+            : hasStampsCard
+              ? ('benefits_stamps' as const)
+              : ('benefits' as const),
         rewardName: reward?.name ?? null,
         stampsRequired: settings?.rewardGoalMinVisits ?? null,
         feedbackBonusEnabled: settings?.rewardGoalFeedbackBonusEnabled ?? false,
@@ -363,6 +375,14 @@ export class OnboardingService {
     await this.plans.ensureFreeSubscriptionIfMissing(draft.id);
     await this.plans.startBenefitsTrialIfNeeded(draft.id);
 
+    // "Flikker completo" = este mismo camino + Commerce en configuración.
+    // Elegir de nuevo sin Commerce lo desactiva sin borrar lo que hubiera.
+    if (dto.includeCommerce === true) {
+      await this.commerce.enable(draft.id, userId, 'ONBOARDING');
+    } else if (dto.includeCommerce === false) {
+      await this.commerce.disable(draft.id, userId, 'ONBOARDING');
+    }
+
     return this.getState(userId);
   }
 
@@ -403,6 +423,8 @@ export class OnboardingService {
       where: { id: draft.id },
       data: { retentionProgramDecided: true },
     });
+    // Si antes había elegido "Flikker completo", Commerce se apaga (sin borrar).
+    await this.commerce.disable(draft.id, userId, 'ONBOARDING');
 
     // Self-service Beneficios: prueba de 30 días desde la activación. Al
     // vencer, `PlansService#isBenefitsBlocked` bloquea crear beneficios

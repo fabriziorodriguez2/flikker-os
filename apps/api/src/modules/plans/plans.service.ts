@@ -216,6 +216,23 @@ export class PlansService {
   }
 
   /**
+   * Flikker Commerce (C1): qué permite el plan. Es el eje de "contratación",
+   * separado de la habilitación del módulo y de la publicación. Mientras no
+   * exista precio ni facturación de Commerce, cualquier plan puede activar
+   * el módulo y configurar su tienda; publicar lo bloquea el estado (no hay
+   * venta todavía), no el plan. `offer: null` = la presentación no muestra
+   * precio ni upgrade. Cuando haya precio, se resuelve acá y la pantalla ya
+   * sabe mostrarlo.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/require-await
+  async getCommerceEntitlement(businessId: string): Promise<{
+    canConfigure: boolean;
+    offer: { label: string; priceAmount: number; currency: string } | null;
+  }> {
+    return { canConfigure: true, offer: null };
+  }
+
+  /**
    * Gate canónico para features exclusivas del plan Pro. A diferencia de
    * `hasProAccess`, no incluye el trial acotado de Beneficios: Insights y el
    * historial de notificaciones pertenecen al plan completo.

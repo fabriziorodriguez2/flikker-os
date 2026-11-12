@@ -130,4 +130,15 @@ describe("Programa — negocio sin sellos activos", () => {
     expect(programStamps).toContain("+1 sello por dejar feedback privado");
     expect(programStamps).toContain(": feedbackBonus");
   });
+
+  it("ofrece tres configuraciones iniciales; \"Flikker completo\" suma Commerce sin otra arquitectura", () => {
+    expect(wizard).toContain("title=\"Beneficios\"");
+    expect(wizard).toContain("title=\"Beneficios + tarjeta de sellos\"");
+    expect(wizard).toContain("title=\"Flikker completo\"");
+    // Mismo endpoint del programa de sellos, más el flag de Commerce: false
+    // también se manda, para apagarlo si el dueño volvió atrás.
+    expect(wizard).toContain("includeCommerce: mode === \"full\"");
+    expect(wizard).toContain("\"/dashboard/commerce\"");
+    expect(wizard).toContain("No se publica hasta que esté lista para vender.");
+  });
 });

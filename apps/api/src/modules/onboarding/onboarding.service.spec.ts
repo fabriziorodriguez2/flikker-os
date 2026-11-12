@@ -68,8 +68,18 @@ function makeDeps(options: { draft?: unknown } = {}) {
   const subscriptionPaidNotification = {
     fire: jest.fn().mockResolvedValue(undefined),
   };
+  const commerce = {
+    navState: jest.fn().mockResolvedValue({
+      status: 'DISABLED',
+      introSeen: false,
+      setupStep: 1,
+    }),
+    enable: jest.fn().mockResolvedValue({}),
+    disable: jest.fn().mockResolvedValue({}),
+  };
   return {
     prisma,
+    commerce,
     visitSources,
     benefits,
     retentionBootstrap,
@@ -88,6 +98,7 @@ const service = (d: ReturnType<typeof makeDeps>) =>
     d.plans as never,
     d.registrationCompleted as never,
     d.subscriptionPaidNotification as never,
+    d.commerce as never,
   );
 
 const BUSINESS_DTO = { name: 'Café Uno', category: 'cafeteria' };

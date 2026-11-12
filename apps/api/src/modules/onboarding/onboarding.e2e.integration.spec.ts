@@ -18,6 +18,8 @@ import { DomainEventClaimService } from '../domain-events/domain-event-claim.ser
 import { EmailService } from '../../jobs/email.service';
 import { WhatsAppBspService } from '../../jobs/whatsapp-bsp.service';
 import { SubscriptionPaidNotificationService } from '../webhooks/subscription-paid-notification.service';
+import { CommerceService } from '../commerce/commerce.service';
+import { AuditService } from '../../common/services/audit.service';
 import { ONBOARDING_DEFAULTS } from './onboarding.defaults';
 import { CheckoutLeadStatus, CheckoutPlan } from '@prisma/client';
 
@@ -70,6 +72,9 @@ describe('Onboarding self-service — end to end (integration)', () => {
         // pre-onboarding ya pagado. Mismo motivo que arriba: sin
         // credenciales configuradas, nunca golpea una red real.
         SubscriptionPaidNotificationService,
+        // Opción "Flikker completo": activa Commerce (sin red, solo base).
+        CommerceService,
+        AuditService,
       ],
     }).compile();
 
@@ -131,6 +136,8 @@ describe('Onboarding self-service — end to end (integration)', () => {
       });
       await prisma.benefit.deleteMany({ where: { businessId: id } });
       await prisma.membership.deleteMany({ where: { businessId: id } });
+      // "Flikker completo" deja auditoría de la activación de Commerce.
+      await prisma.auditLog.deleteMany({ where: { businessId: id } });
       await prisma.business.delete({ where: { id } });
     }
     await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
@@ -666,6 +673,86 @@ describe('Onboarding self-service — end to end (integration)', () => {
         where: { id: lead.id },
       });
       expect(refreshedLead.businessId).toBe(business.id);
+    });
+  });
+
+  describe('Opción "Flikker completo" (Beneficios + Pass + Commerce)', () => {
+    async function businessId() {
+      const b = await prisma.business.findFirstOrThrow({
+        where: { memberships: { some: { userId } } },
+        select: { id: true },
+      });
+      return b.id;
+    }
+
+    it('activa Commerce en configuración, sin tocar el resto del programa', async () => {
+      await onboarding.saveBusiness(userId, {
+        name: 'Bar Completo E2E',
+        category: 'restaurante',
+      });
+      const state = await onboarding.saveProgram(userId, {
+        rewardTitle: 'Una cerveza gratis',
+        rewardType: 'gift',
+        stampsRequired: 6,
+        includeCommerce: true,
+      });
+      expect(state.program?.mode).toBe('full');
+      await onboarding.complete(userId);
+
+      const id = await businessId();
+      const store = await prisma.commerceStore.findUniqueOrThrow({
+        where: { businessId: id },
+      });
+      expect(store.status).toBe('SETUP_IN_PROGRESS');
+      // Nunca queda publicada ni aceptando pedidos.
+      expect(['ACTIVE', 'PAUSED']).not.toContain(store.status);
+      const settings = await prisma.retentionSettings.findUniqueOrThrow({
+        where: { businessId: id },
+      });
+      expect(settings.rewardGoalsEnabled).toBe(true);
+    });
+
+    it('volver atrás y elegir otra opción desactiva Commerce sin borrar la fila', async () => {
+      await onboarding.saveBusiness(userId, {
+        name: 'Bar Arrepentido E2E',
+        category: 'restaurante',
+      });
+      await onboarding.saveProgram(userId, {
+        rewardTitle: 'Postre gratis',
+        stampsRequired: 5,
+        includeCommerce: true,
+      });
+      const id = await businessId();
+      await prisma.commerceStore.update({
+        where: { businessId: id },
+        data: { publicName: 'Ya escrito' },
+      });
+
+      const state = await onboarding.saveBenefitsOnlyProgram(userId, {});
+      expect(state.program?.mode).toBe('benefits');
+      const store = await prisma.commerceStore.findUniqueOrThrow({
+        where: { businessId: id },
+      });
+      expect(store.status).toBe('DISABLED');
+      expect(store.statusBeforeDisable).toBe('SETUP_IN_PROGRESS');
+      expect(store.publicName).toBe('Ya escrito');
+    });
+
+    it('"Beneficios + sellos" no crea nada de Commerce', async () => {
+      await onboarding.saveBusiness(userId, {
+        name: 'Sin Commerce E2E',
+        category: 'cafeteria',
+      });
+      const state = await onboarding.saveProgram(userId, {
+        rewardTitle: 'Café gratis',
+        stampsRequired: 5,
+      });
+      expect(state.program?.mode).toBe('benefits_stamps');
+      expect(
+        await prisma.commerceStore.findUnique({
+          where: { businessId: await businessId() },
+        }),
+      ).toBeNull();
     });
   });
 });
