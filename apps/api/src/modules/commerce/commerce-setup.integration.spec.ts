@@ -39,20 +39,18 @@ class FakeJwtGuard implements CanActivate {
 }
 
 // Ningún test sale a la red: el geocodificador es falso.
-const fakeGeocoder: GeocoderProvider = {
-  name: 'none',
-  search: jest.fn().mockResolvedValue([
-    {
-      label: 'Av. Brasil 2800, Montevideo, Uruguay',
-      lat: -34.9105,
-      lng: -56.1505,
-      addressLine: 'Av. Brasil 2800',
-      city: 'Montevideo',
-      region: 'Montevideo',
-      country: 'UY',
-    },
-  ]),
-};
+const geocodeSearch = jest.fn().mockResolvedValue([
+  {
+    label: 'Av. Brasil 2800, Montevideo, Uruguay',
+    lat: -34.9105,
+    lng: -56.1505,
+    addressLine: 'Av. Brasil 2800',
+    city: 'Montevideo',
+    region: 'Montevideo',
+    country: 'UY',
+  },
+]);
+const fakeGeocoder: GeocoderProvider = { name: 'none', search: geocodeSearch };
 
 const STORE = { lat: -34.9105, lng: -56.1505 };
 const PNG = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]).toString('base64')}`;
@@ -364,7 +362,7 @@ describe('Flikker Commerce — onboarding de la tienda (integration)', () => {
         city: 'Montevideo',
         lat: STORE.lat,
       });
-      expect(fakeGeocoder.search).toHaveBeenCalledWith('Av Brasil 2800', 'UY');
+      expect(geocodeSearch).toHaveBeenCalledWith('Av Brasil 2800', 'UY');
     });
   });
 
