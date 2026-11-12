@@ -1,0 +1,184 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Param,
+  ParseIntPipe,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { MembershipRole } from '@prisma/client';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { CheckinV2Guard } from '../../common/guards/checkin-v2.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
+import type { AuthenticatedRequest } from '../../common/types/request.types';
+import { JwtGuard } from '../auth/guards/jwt.guard';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CommerceSetupService } from './commerce-setup.service';
+import { GeocodingService } from './geo/geocoder';
+import {
+  CoverageCheckDto,
+  CreateZoneDto,
+  GeocodeQueryDto,
+  ReorderZonesDto,
+  SubdomainQueryDto,
+  UpdateDeliveryModesDto,
+  UpdateOperationDto,
+  UpdatePaymentIntentDto,
+  UpdateStoreIdentityDto,
+  UpdateZoneDto,
+} from './dto/commerce-setup.dto';
+
+/** Tope de búsquedas de direcciones por negocio y minuto (cuestan plata). */
+const GEOCODE_PER_MINUTE = 30;
+
+/**
+ * Configuración de la tienda: onboarding paso a paso y edición posterior.
+ * Mismos guards que el resto de Commerce: OWNER/ADMIN del negocio activo.
+ */
+@Controller('commerce')
+@UseGuards(JwtGuard, TenantGuard, CheckinV2Guard, RolesGuard)
+@Roles(MembershipRole.OWNER, MembershipRole.ADMIN)
+export class CommerceSetupController {
+  private readonly geocodeCalls = new Map<string, number[]>();
+
+  constructor(
+    private readonly setup: CommerceSetupService,
+    private readonly geocoding: GeocodingService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  @Patch('identity')
+  identity(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateStoreIdentityDto,
+  ) {
+    return this.setup.updateIdentity(req.currentBusinessId!, dto);
+  }
+
+  @Get('subdomain-availability')
+  subdomain(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: SubdomainQueryDto,
+  ) {
+    return this.setup.subdomainAvailability(req.currentBusinessId!, query.name);
+  }
+
+  @Patch('delivery-modes')
+  deliveryModes(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateDeliveryModesDto,
+  ) {
+    return this.setup.updateDeliveryModes(req.currentBusinessId!, dto);
+  }
+
+  @Patch('operation')
+  operation(@Req() req: AuthenticatedRequest, @Body() dto: UpdateOperationDto) {
+    return this.setup.updateOperation(req.currentBusinessId!, dto);
+  }
+
+  @Patch('payment-intent')
+  paymentIntent(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdatePaymentIntentDto,
+  ) {
+    return this.setup.updatePaymentIntent(req.currentBusinessId!, dto);
+  }
+
+  @Post('steps/:step/complete')
+  @HttpCode(200)
+  completeStep(
+    @Req() req: AuthenticatedRequest,
+    @Param('step', ParseIntPipe) step: number,
+  ) {
+    return this.setup.completeStep(req.currentBusinessId!, step);
+  }
+
+  @Post('finalize')
+  @HttpCode(200)
+  finalize(@Req() req: AuthenticatedRequest) {
+    return this.setup.finalize(req.currentBusinessId!, req.user.id);
+  }
+
+  @Get('zones')
+  zones(@Req() req: AuthenticatedRequest) {
+    return this.setup.listZones(req.currentBusinessId!);
+  }
+
+  @Post('zones')
+  createZone(@Req() req: AuthenticatedRequest, @Body() dto: CreateZoneDto) {
+    return this.setup.createZone(req.currentBusinessId!, dto);
+  }
+
+  @Post('zones/reorder')
+  @HttpCode(200)
+  reorder(@Req() req: AuthenticatedRequest, @Body() dto: ReorderZonesDto) {
+    return this.setup.reorderZones(req.currentBusinessId!, dto.zoneIds);
+  }
+
+  @Patch('zones/:id')
+  updateZone(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateZoneDto,
+  ) {
+    return this.setup.updateZone(req.currentBusinessId!, id, dto);
+  }
+
+  @Delete('zones/:id')
+  archiveZone(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.setup.archiveZone(req.currentBusinessId!, id);
+  }
+
+  @Post('coverage')
+  @HttpCode(200)
+  coverage(@Req() req: AuthenticatedRequest, @Body() dto: CoverageCheckDto) {
+    return this.setup.checkCoverage(req.currentBusinessId!, dto);
+  }
+
+  @Get('geocode')
+  async geocode(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: GeocodeQueryDto,
+  ) {
+    const businessId = req.currentBusinessId!;
+    const now = Date.now();
+    const recent = (this.geocodeCalls.get(businessId) ?? []).filter(
+      (t) => now - t < 60_000,
+    );
+    if (recent.length >= GEOCODE_PER_MINUTE) {
+      throw new HttpException(
+        'Hiciste muchas búsquedas seguidas. Esperá un minuto.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    recent.push(now);
+    this.geocodeCalls.set(businessId, recent);
+
+    const store = await this.prisma.commerceStore.findUnique({
+      where: { businessId },
+      select: { country: true },
+    });
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { country: true },
+    });
+    const country = store?.country ?? business?.country ?? null;
+    return this.geocoding.search(
+      query.q,
+      country && /^[A-Z]{2}$/.test(country) ? country : null,
+    );
+  }
+}

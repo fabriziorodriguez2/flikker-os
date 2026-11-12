@@ -10,6 +10,14 @@ import {
   statusOnDisable,
   statusOnEnable,
 } from './commerce-status';
+import { SETUP_STEP_TITLES, stepProblems } from './setup-rules';
+import { suggestSubdomain } from './subdomain';
+import { overlapsOf, zoneView } from './commerce-setup.service';
+
+/** Dominio base de las tiendas: `mitienda.<dominio>`. */
+export function commerceStoreDomain(): string {
+  return process.env.COMMERCE_STORE_DOMAIN?.trim() || 'flikker.uy';
+}
 
 export type CommerceActivationSource = 'PANEL' | 'ONBOARDING' | 'SETTINGS';
 
@@ -76,6 +84,13 @@ export class CommerceService {
     ]);
 
     const status = store?.status ?? CommerceStatus.DISABLED;
+    const zones = store
+      ? await this.prisma.commerceDeliveryZone.findMany({
+          where: { storeId: store.id, archivedAt: null },
+          orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        })
+      : [];
+    const activeZones = zones.filter((z) => z.active).length;
     return {
       status,
       enabled: isModuleEnabled(status),
@@ -105,6 +120,21 @@ export class CommerceService {
         branches,
       },
       store: store ? this.storeFields(store) : null,
+      zones: zones.map(zoneView),
+      overlaps: overlapsOf(zones),
+      /** Qué falta en cada paso, calculado con lo guardado. */
+      steps: SETUP_STEP_TITLES.map((title, index) => {
+        const step = index + 1;
+        const problems = store ? stepProblems(step, store, activeZones) : [];
+        return {
+          step,
+          title,
+          complete: Boolean(store) && problems.length === 0,
+          problems,
+        };
+      }),
+      storeDomain: commerceStoreDomain(),
+      suggestedSubdomain: suggestSubdomain(business.name),
     };
   }
 

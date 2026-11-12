@@ -5,8 +5,11 @@ import {
   BusinessModulesController,
   CommerceController,
 } from './commerce.controller';
+import { CommerceSetupController } from './commerce-setup.controller';
 import { CommerceService } from './commerce.service';
+import { CommerceSetupService } from './commerce-setup.service';
 import { BusinessModulesService } from './business-modules.service';
+import { createGeocoder, GEOCODER, GeocodingService } from './geo/geocoder';
 
 /**
  * Flikker Commerce, C1: activación, presentación y configuración de la
@@ -14,8 +17,19 @@ import { BusinessModulesService } from './business-modules.service';
  */
 @Module({
   imports: [PlansModule],
-  controllers: [CommerceController, BusinessModulesController],
-  providers: [CommerceService, BusinessModulesService, AuditService],
+  controllers: [
+    CommerceController,
+    CommerceSetupController,
+    BusinessModulesController,
+  ],
+  providers: [
+    CommerceService,
+    CommerceSetupService,
+    BusinessModulesService,
+    AuditService,
+    GeocodingService,
+    { provide: GEOCODER, useFactory: () => createGeocoder(process.env) },
+  ],
   exports: [CommerceService],
 })
 export class CommerceModule {}
