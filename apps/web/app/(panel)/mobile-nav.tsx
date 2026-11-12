@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { resolveNavSections } from "./sidebar";
+import { resolveNavSections, type CommerceNavState } from "./sidebar";
 import ProBadge from "@/components/panel/pro-badge";
 import { useUpgradeModal } from "@/components/panel/upgrade-modal-provider";
 
@@ -22,11 +22,13 @@ export default function MobileNav({
   isCheckinV2,
   role,
   isPlatformAdmin,
+  commerce,
 }: {
   isImpersonating: boolean;
   isCheckinV2: boolean;
   role?: string | null;
   isPlatformAdmin: boolean;
+  commerce?: CommerceNavState | null;
 }) {
   const pathname = usePathname();
   const { isPro, openUpgradeModal } = useUpgradeModal();
@@ -35,6 +37,7 @@ export default function MobileNav({
     isImpersonating,
     role: role ?? null,
     isPlatformAdmin,
+    commerce,
   });
   const items = sections.flatMap((section) => section.items);
 
@@ -84,6 +87,14 @@ export default function MobileNav({
               className={className}
             >
               {item.label}
+              {item.badge ? (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase ${isActive ? "bg-white/20 text-white" : "bg-[#EEF0FB] text-[#5C6BC0]"}`}
+                >
+                  <span aria-hidden="true">{item.badge.text}</span>
+                  <span className="sr-only">, {item.badge.srText}</span>
+                </span>
+              ) : null}
             </Link>
           );
         })}

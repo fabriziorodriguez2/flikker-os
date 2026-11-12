@@ -1,4 +1,4 @@
-import { resolveNavSections } from "./sidebar";
+import { commerceNavBadge, resolveNavSections } from "./sidebar";
 
 /**
  * La navegación es el contrato de producto más visible que tiene Flikker: es
@@ -24,7 +24,7 @@ const owner = (
   });
 
 describe("Navegación CHECKIN_V2", () => {
-  it("muestra exactamente las nueve superficies del producto", () => {
+  it("muestra exactamente las diez superficies del producto", () => {
     expect(hrefsOf(owner())).toEqual([
       "/dashboard",
       "/dashboard/insights",
@@ -33,6 +33,7 @@ describe("Navegación CHECKIN_V2", () => {
       "/dashboard/customers",
       "/dashboard/notificaciones",
       "/dashboard/reviews",
+      "/dashboard/commerce",
       "/dashboard/qr",
       "/dashboard/settings",
     ]);
@@ -44,6 +45,7 @@ describe("Navegación CHECKIN_V2", () => {
       "Fidelización",
       "Comunicación",
       "Reseñas",
+      "Ventas",
       "Negocio",
     ]);
   });
@@ -332,5 +334,58 @@ describe("Platform Admin / impersonation", () => {
       isPlatformAdmin: true,
     });
     expect(sections.map((s) => s.title)).toContain("Herramientas Flikker");
+  });
+});
+
+describe("Tienda online (Flikker Commerce) en el menú", () => {
+  const commerceItem = (
+    commerce: Parameters<typeof resolveNavSections>[0]["commerce"],
+  ) =>
+    owner({ commerce })
+      .flatMap((section) => section.items)
+      .find((item) => item.href === "/dashboard/commerce");
+
+  it("desactivada y sin ver la presentación: visible, con \"Nuevo\"", () => {
+    const item = commerceItem({ status: "DISABLED", introSeen: false, setupStep: 1 });
+    expect(item?.label).toBe("Tienda online");
+    expect(item?.badge).toMatchObject({ text: "Nuevo", tone: "new" });
+  });
+
+  it("no se destaca para siempre: después de ver la presentación, sin etiqueta", () => {
+    expect(
+      commerceItem({ status: "DISABLED", introSeen: true, setupStep: 1 })?.badge,
+    ).toBeUndefined();
+  });
+
+  it("en configuración muestra el progreso (y lo dice completo al lector de pantalla)", () => {
+    const badge = commerceNavBadge({
+      status: "SETUP_IN_PROGRESS",
+      introSeen: true,
+      setupStep: 3,
+    });
+    expect(badge).toEqual({
+      text: "3/6",
+      srText: "configuración en curso, paso 3 de 6",
+      tone: "progress",
+    });
+  });
+
+  it("configurada: sin etiqueta en el menú (el estado se ve adentro)", () => {
+    expect(
+      commerceItem({
+        status: "CONFIGURED_UNPUBLISHED",
+        introSeen: true,
+        setupStep: 6,
+      })?.badge,
+    ).toBeUndefined();
+  });
+
+  it("API vieja sin dato de Commerce: la entrada sigue, sin etiqueta", () => {
+    expect(commerceItem(null)?.badge).toBeUndefined();
+  });
+
+  it("OPERATOR no la ve (configurar la tienda es de OWNER/ADMIN)", () => {
+    const hrefs = hrefsOf(owner({ role: "OPERATOR" }));
+    expect(hrefs).not.toContain("/dashboard/commerce");
   });
 });

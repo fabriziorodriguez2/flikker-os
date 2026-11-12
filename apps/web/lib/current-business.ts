@@ -9,6 +9,17 @@ export interface CurrentBusiness {
   retentionEngineV2Enabled?: boolean;
   /** Nulo = el dueño todavía no terminó `/comenzar`. */
   onboardingCompletedAt?: string | null;
+  /** Estado de Flikker Commerce. Ausente en builds viejos de la API → sin destaque. */
+  commerce?: {
+    status:
+      | "DISABLED"
+      | "SETUP_IN_PROGRESS"
+      | "CONFIGURED_UNPUBLISHED"
+      | "ACTIVE"
+      | "PAUSED";
+    introSeen: boolean;
+    setupStep: number;
+  };
 }
 
 /**

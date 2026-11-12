@@ -171,6 +171,7 @@ export default async function PanelLayout({
           isCheckinV2={isCheckinV2}
           role={currentRole}
           isPlatformAdmin={!!user.isPlatformAdmin}
+          commerce={currentBusiness?.commerce ?? null}
         />
 
         <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
@@ -185,6 +186,7 @@ export default async function PanelLayout({
                 isCheckinV2={isCheckinV2}
                 role={currentRole}
                 isPlatformAdmin={!!user.isPlatformAdmin}
+                commerce={currentBusiness?.commerce ?? null}
               />
             </div>
           </div>

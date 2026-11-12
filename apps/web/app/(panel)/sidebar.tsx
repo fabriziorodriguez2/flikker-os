@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, MessagesSquare, Sparkles, X } from "lucide-react";
+import { Bell, MessagesSquare, Sparkles, Store, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { SessionMembership } from "@/lib/auth";
 import BusinessLogo from "@/components/business/business-logo";
@@ -30,7 +30,23 @@ interface SidebarProps {
    * Admin por tener ese rol; gobierna solo la sección "Herramientas Flikker".
    */
   isPlatformAdmin: boolean;
+  /** Estado de Flikker Commerce (`/businesses/current`). */
+  commerce?: CommerceNavState | null;
 }
+
+/** Lo mínimo que la navegación necesita saber de Flikker Commerce. */
+export interface CommerceNavState {
+  status:
+    | "DISABLED"
+    | "SETUP_IN_PROGRESS"
+    | "CONFIGURED_UNPUBLISHED"
+    | "ACTIVE"
+    | "PAUSED";
+  introSeen: boolean;
+  setupStep: number;
+}
+
+const COMMERCE_SETUP_STEPS = 6;
 
 function Icon({ children }: { children: ReactNode }) {
   return (
@@ -167,6 +183,42 @@ export interface NavItem {
   /** Solo para roles que pueden usarla. Omitido = la ve cualquier miembro. */
   roles?: string[];
   proFeature?: string;
+  /** Entrada de Flikker Commerce: su etiqueta depende del estado del módulo. */
+  commerceEntry?: boolean;
+  /** Resuelta por `resolveNavSections`, nunca escrita a mano. */
+  badge?: NavBadge;
+}
+
+export interface NavBadge {
+  text: string;
+  /** Lo que lee un lector de pantalla en vez del texto corto. */
+  srText: string;
+  tone: "new" | "progress";
+}
+
+/**
+ * Etiqueta de Commerce en el menú. "Nuevo" solo mientras el dueño no vio la
+ * presentación (no se destaca para siempre); durante la configuración, el
+ * paso en el que quedó. Configurada o desactivada después de verla: nada.
+ */
+export function commerceNavBadge(
+  commerce: CommerceNavState | null | undefined,
+): NavBadge | undefined {
+  if (!commerce) return undefined;
+  if (commerce.status === "DISABLED") {
+    return commerce.introSeen
+      ? undefined
+      : { text: "Nuevo", srText: "nuevo", tone: "new" };
+  }
+  if (commerce.status === "SETUP_IN_PROGRESS") {
+    const step = Math.min(Math.max(commerce.setupStep, 1), COMMERCE_SETUP_STEPS);
+    return {
+      text: `${step}/${COMMERCE_SETUP_STEPS}`,
+      srText: `configuración en curso, paso ${step} de ${COMMERCE_SETUP_STEPS}`,
+      tone: "progress",
+    };
+  }
+  return undefined;
 }
 
 export interface NavSection {
@@ -262,6 +314,20 @@ const CHECKIN_V2_NAV: NavSection[] = [
         href: "/dashboard/reviews",
         label: "Reseñas",
         icon: <GoogleLogo className="h-[18px] w-[18px]" />,
+      },
+    ],
+  },
+  {
+    // Flikker Commerce: visible también desactivado, para que el dueño lo
+    // descubra y lo active cuando quiera. Configurarlo es de quien manda.
+    title: "Ventas",
+    items: [
+      {
+        href: "/dashboard/commerce",
+        label: "Tienda online",
+        icon: <Store className="h-[18px] w-[18px]" strokeWidth={1.8} />,
+        roles: MANAGERS,
+        commerceEntry: true,
       },
     ],
   },
@@ -402,22 +468,52 @@ export function resolveNavSections(options: {
   isImpersonating: boolean;
   role: string | null;
   isPlatformAdmin: boolean;
+  commerce?: CommerceNavState | null;
 }): NavSection[] {
   const base = options.isCheckinV2 ? CHECKIN_V2_NAV : LEGACY_NAV;
 
   const sections = base
     .map((section) => ({
       ...section,
-      items: section.items.filter(
-        (item) =>
-          (!item.impersonatorOnly || options.isImpersonating) &&
-          (!item.roles ||
-            (options.role !== null && item.roles.includes(options.role))),
-      ),
+      items: section.items
+        .filter(
+          (item) =>
+            (!item.impersonatorOnly || options.isImpersonating) &&
+            (!item.roles ||
+              (options.role !== null && item.roles.includes(options.role))),
+        )
+        .map((item) =>
+          item.commerceEntry
+            ? { ...item, badge: commerceNavBadge(options.commerce) }
+            : item,
+        ),
     }))
     .filter((section) => section.items.length > 0);
 
   return options.isPlatformAdmin ? [...sections, OPERATOR_TOOLS] : sections;
+}
+
+/** Etiqueta chica del menú ("Nuevo", "2/6"). Discreta: no compite con el ítem activo. */
+export function NavBadgePill({
+  badge,
+  active,
+}: {
+  badge: NavBadge;
+  active: boolean;
+}) {
+  const tone = active
+    ? "bg-white/20 text-white"
+    : badge.tone === "new"
+      ? "bg-[#EEF0FB] text-[#5C6BC0]"
+      : "bg-[#ECECF2] text-[#6F6A80]";
+  return (
+    <span
+      className={`ml-auto rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${tone}`}
+    >
+      <span aria-hidden="true">{badge.text}</span>
+      <span className="sr-only">, {badge.srText}</span>
+    </span>
+  );
 }
 
 function isItemActive(pathname: string, href: string) {
@@ -437,6 +533,7 @@ export default function Sidebar(props: SidebarProps) {
     isImpersonating: props.isImpersonating,
     role: props.role ?? null,
     isPlatformAdmin: props.isPlatformAdmin,
+    commerce: props.commerce,
   });
 
   // Listen for hamburger toggle events from the header
@@ -561,6 +658,9 @@ export default function Sidebar(props: SidebarProps) {
                       {item.icon}
                     </span>
                     <span className="whitespace-nowrap">{item.label}</span>
+                    {item.badge ? (
+                      <NavBadgePill badge={item.badge} active={active} />
+                    ) : null}
                     {isProLocked ? <ProBadge className="ml-auto" /> : null}
                   </>
                 );
