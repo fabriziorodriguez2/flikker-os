@@ -4,6 +4,8 @@ import { copyDayToAll, dayProblem, hoursProblem, hoursSummary } from "./hours";
 import { zoneSummary } from "./zone-geometry";
 import {
   applyCommonToAll,
+  applyLegacyPreview,
+  urbanBounds,
   buildItems,
   clearSelection,
   EMPTY_CONDITIONS,
@@ -219,5 +221,54 @@ describe("resumen final", () => {
       "Elegí al menos una forma de entrega.",
       "La venta online todavía no está disponible.",
     ]);
+  });
+});
+
+describe("vista ampliada y conversión de zonas anteriores", () => {
+  const square = (x: number, y: number, size: number) => [
+    [
+      [
+        [x, y],
+        [x + size, y],
+        [x + size, y + size],
+        [x, y + size],
+        [x, y],
+      ],
+    ],
+  ];
+
+  it("la zona urbana encuadra los barrios chicos, no el campo", () => {
+    const collection = {
+      features: [
+        { geometry: { coordinates: square(0, 0, 0.01) } },
+        { geometry: { coordinates: square(0.01, 0, 0.01) } },
+        { geometry: { coordinates: square(0.02, 0, 0.012) } },
+        { geometry: { coordinates: square(-0.5, 0.2, 0.4) } }, // rural grande
+      ],
+    };
+    expect(urbanBounds(collection)).toEqual([0, 0, 0.032, 0.012]);
+    expect(urbanBounds({ features: [] })).toBeNull();
+  });
+
+  const preview = [
+    { neighborhoodId: "a", name: "Pocitos", coveragePercent: 92, recommended: true, fee: 95, minOrderAmount: null, etaMinMinutes: null, etaMaxMinutes: null, freeShippingFrom: null, fromZone: "Vieja" },
+    { neighborhoodId: "b", name: "Buceo", coveragePercent: 12, recommended: false, fee: 95, minOrderAmount: null, etaMinMinutes: null, etaMaxMinutes: null, freeShippingFrom: null, fromZone: "Vieja" },
+  ];
+
+  it("solo se habilitan los barrios confirmados, con la tarifa de su zona anterior", () => {
+    const empty: SelectionState = { selected: [], common: { ...EMPTY_CONDITIONS }, overrides: {} };
+    const next = applyLegacyPreview(empty, preview, ["a"]);
+    expect(next.selected).toEqual(["a"]);
+    expect(effective(next, "a").fee).toBe("95");
+    expect(applyLegacyPreview(empty, preview, [])).toBe(empty);
+  });
+
+  it("si ya había barrios, la conversión se suma sin pisar la tarifa común", () => {
+    const current: SelectionState = { selected: ["c"], common: { ...EMPTY_CONDITIONS, fee: "80" }, overrides: {} };
+    const next = applyLegacyPreview(current, preview, ["a", "b"]);
+    expect(next.selected).toEqual(["c", "a", "b"]);
+    expect(next.common.fee).toBe("80");
+    expect(effective(next, "a").fee).toBe("95");
+    expect(effective(next, "c").fee).toBe("80");
   });
 });

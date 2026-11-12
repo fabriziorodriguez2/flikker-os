@@ -36,6 +36,7 @@ export default function AddressSearch({
   const [results, setResults] = useState<GeocodeResult[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [attribution, setAttribution] = useState<string | null>(null);
 
   async function search() {
     const q = query.trim();
@@ -50,10 +51,15 @@ export default function AddressSearch({
         provider: string;
         results: GeocodeResult[];
         unavailable?: boolean;
+        limitReached?: boolean;
+        attribution?: string | null;
       }>(`/geocode?q=${encodeURIComponent(q)}`);
       setResults(data.results);
+      setAttribution(data.attribution ?? null);
       if (data.provider === "none") {
         setMessage("La búsqueda de direcciones no está disponible. Marcá tu local tocando el mapa.");
+      } else if (data.limitReached) {
+        setMessage("La búsqueda de direcciones llegó a su límite por hoy. Marcá el punto tocando el mapa.");
       } else if (data.unavailable) {
         setMessage("No pudimos buscar ahora. Probá de nuevo o marcá el punto en el mapa.");
       } else if (data.results.length === 0) {
@@ -118,6 +124,10 @@ export default function AddressSearch({
             </li>
           ))}
         </ul>
+      ) : null}
+      {attribution && results && results.length > 0 ? (
+        // Atribución obligatoria del proveedor (p. ej. Geoapify + OpenStreetMap).
+        <p className="text-[11px] text-[color:var(--panel-text-muted)]">{attribution}</p>
       ) : null}
     </div>
   );

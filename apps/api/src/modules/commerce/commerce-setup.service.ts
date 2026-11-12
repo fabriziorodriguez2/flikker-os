@@ -444,7 +444,7 @@ export class CommerceSetupService {
       store.deliveryEnabled
     ) {
       throw new BadRequestException(
-        'Tu tienda tiene delivery en otra ciudad. Desactivá el delivery primero o elegí barrios en la nueva ciudad después de cambiarla.',
+        'Tu tienda ya está configurada con delivery en esta ciudad. Para cambiarla, primero desactivá el delivery en el paso Entregas.',
       );
     }
     await this.prisma.$transaction([

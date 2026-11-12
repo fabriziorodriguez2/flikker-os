@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Info, MapPinned, Search, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Check, ChevronDown, Info, MapPinned, Maximize2, Search, X } from "lucide-react";
 import Button from "@/components/ui/button";
 import Card from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,7 @@ import AddressSearch from "./address-search";
 import NeighborhoodMap, { type NeighborhoodCollection } from "./neighborhood-map";
 import {
   applyCommonToAll,
+  applyLegacyPreview,
   buildItems,
   clearSelection,
   type ConditionField,
@@ -24,6 +26,8 @@ import {
   setOverride,
   stateFromSaved,
   toggle,
+  type LegacyPreviewItem,
+  urbanBounds,
 } from "./neighborhood-selection";
 import { commerceRequest } from "./setup-api";
 import type { StepProps } from "./setup-wizard";
@@ -35,7 +39,13 @@ interface NeighborhoodsResponse {
     bounds: [number, number, number, number];
     source: { name: string; publisher: string; license: string; url: string };
   } | null;
-  reason: "NO_DATA_FOR_CITY" | "NO_LOCATION" | null;
+  reason: "CHOOSE_CITY" | "NO_DATA_FOR_CITY" | null;
+  availableCities: { id: string; name: string }[];
+  /** Ciudad que contiene al local (solo se propone). */
+  detectedCityId: string | null;
+  deliveryCityId: string | null;
+  /** Eligió "otra ciudad" (sin barrios cargados). */
+  otherCity: boolean;
   store: { lat: number; lng: number } | null;
   storeNeighborhoodId: string | null;
   neighborhoods: NeighborhoodCollection | null;
@@ -51,7 +61,7 @@ const COMMON_FIELDS: { field: ConditionField; label: string; hint?: string; mone
   { field: "etaMaxMinutes", label: "Entrega hasta (min)", money: false },
 ];
 
-export default function StepNeighborhoods({ view, registerFlush, onSaveState }: StepProps) {
+export default function StepNeighborhoods({ view, registerFlush, onSaveState, reload, goTo }: StepProps) {
   const currency = view.store?.currency ?? view.prefill.currency;
   const [data, setData] = useState<NeighborhoodsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -61,6 +71,11 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState }: 
   const [problem, setProblem] = useState<string | null>(null);
   const [coverage, setCoverage] = useState<string | null>(null);
   const [migrating, setMigrating] = useState(false);
+  const [preview, setPreview] = useState<{ items: LegacyPreviewItem[]; checked: string[] } | null>(null);
+  const [choosingCity, setChoosingCity] = useState(false);
+  const [cityBusy, setCityBusy] = useState(false);
+  const [expandedMap, setExpandedMap] = useState(false);
+  const [focus, setFocus] = useState<"city" | "urban">("urban");
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateRef = useRef(state);
@@ -68,14 +83,50 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState }: 
     stateRef.current = state;
   }, [state]);
 
-  useEffect(() => {
+  const loadNeighborhoods = useCallback(() => {
     commerceRequest<NeighborhoodsResponse>("/neighborhoods")
       .then((res) => {
         setData(res);
-        if (res.selection.length > 0) setState(stateFromSaved(res.selection));
+        setState(
+          res.selection.length > 0
+            ? stateFromSaved(res.selection)
+            : { selected: [], common: EMPTY_CONDITIONS, overrides: {} },
+        );
       })
       .catch((e) => setLoadError(e instanceof Error ? e.message : "No pudimos cargar los barrios."));
   }, []);
+  useEffect(() => {
+    loadNeighborhoods();
+  }, [loadNeighborhoods]);
+
+  async function chooseCity(cityId: string | null) {
+    setCityBusy(true);
+    setProblem(null);
+    try {
+      await commerceRequest("/delivery-city", { method: "PUT", body: { cityId } });
+      setChoosingCity(false);
+      loadNeighborhoods();
+    } catch (caught) {
+      setProblem(caught instanceof Error ? caught.message : "No se pudo cambiar la ciudad.");
+    } finally {
+      setCityBusy(false);
+    }
+  }
+
+  async function pickupOnly() {
+    setCityBusy(true);
+    try {
+      await commerceRequest("/delivery-modes", {
+        method: "PATCH",
+        body: { pickupEnabled: true, deliveryEnabled: false },
+      });
+      await reload();
+      goTo(4);
+    } catch (caught) {
+      setProblem(caught instanceof Error ? caught.message : "No se pudo guardar.");
+      setCityBusy(false);
+    }
+  }
 
   const neighborhoods = useMemo(
     () =>
@@ -131,15 +182,17 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState }: 
     if (built.ok) timer.current = setTimeout(() => void save().catch(() => undefined), 700);
   }
 
-  async function migrateLegacy() {
+  /** Vista previa: nada se habilita hasta que el dueño confirma. */
+  async function openLegacyPreview() {
     setMigrating(true);
+    setProblem(null);
     try {
-      const suggestion = await commerceRequest<{ items: SavedSelection[] }>("/neighborhood-zones/legacy-suggestion");
-      if (suggestion.items.length === 0) {
-        setProblem("Tus zonas anteriores no tocan ningún barrio. Elegí los barrios en el mapa.");
+      const res = await commerceRequest<{ items: LegacyPreviewItem[] }>("/neighborhood-zones/legacy-suggestion");
+      if (res.items.length === 0) {
+        setProblem("Tus zonas anteriores no cubren ningún barrio de esta ciudad. Elegí los barrios en el mapa.");
         return;
       }
-      change(stateFromSaved(suggestion.items));
+      setPreview({ items: res.items, checked: res.items.filter((i) => i.recommended).map((i) => i.neighborhoodId) });
     } catch (caught) {
       setProblem(caught instanceof Error ? caught.message : "No pudimos leer tus zonas anteriores.");
     } finally {
@@ -164,35 +217,86 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState }: 
     return <div className="aspect-[16/10] w-full animate-pulse rounded-[22px] bg-[#F1F1F7]" aria-label="Cargando barrios" />;
   }
 
-  if (!data.city || !data.neighborhoods) {
-    return (
-      <Card className="grid max-w-2xl gap-3">
+  const cityChooser = (
+    <Card className="grid max-w-2xl gap-4">
+      <div>
         <h3 className="flex items-center gap-2 text-[15px] font-semibold text-[#000441]">
           <MapPinned className="h-5 w-5 text-[#9188F5]" aria-hidden="true" />
-          {data.reason === "NO_LOCATION"
-            ? "Primero ubicá tu local"
-            : "Todavía no tenemos los barrios de tu zona"}
+          ¿En qué ciudad hacés entregas?
         </h3>
-        <p className="text-sm leading-6 text-[color:var(--panel-text-secondary)]">
-          {data.reason === "NO_LOCATION"
-            ? "Volvé al paso Identidad y marcá tu local en el mapa: así sabemos qué barrios mostrarte."
-            : "Solo usamos límites oficiales de barrios, y para tu ciudad todavía no los tenemos. Mientras tanto podés ofrecer retiro en el local (desactivá el delivery en el paso Entregas). Escribinos y la sumamos."}
+        <p className="mt-1 text-sm text-[color:var(--panel-text-secondary)]">
+          Puede no ser la de tu local: si estás en Ciudad de la Costa y repartís en Montevideo, elegí Montevideo.
         </p>
-        {data.reason === "NO_DATA_FOR_CITY" ? (
-          <a
-            href={supportWhatsAppHref("Hola, quiero configurar delivery por barrios y mi ciudad todavía no está disponible.")}
-            target="_blank"
-            rel="noreferrer"
-            className="text-sm font-semibold text-[#9188F5] hover:underline"
-          >
-            Pedir mi ciudad por WhatsApp
-          </a>
-        ) : null}
-      </Card>
-    );
-  }
+      </div>
+      <div role="radiogroup" aria-label="Ciudad de entrega" className="grid gap-2 sm:grid-cols-2">
+        {data.availableCities.map((c) => {
+          const on = data.deliveryCityId === c.id || (!data.deliveryCityId && !data.otherCity && data.city?.id === c.id);
+          return (
+            <button
+              key={c.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              disabled={cityBusy}
+              onClick={() => void chooseCity(c.id)}
+              className={`rounded-[14px] border-2 px-4 py-3 text-left text-sm font-semibold transition-colors ${on ? "border-[#9188F5] bg-[#F4F3FF] text-[#000441]" : "border-[color:var(--panel-border)] text-[color:var(--panel-text)] hover:border-[#9188F5]/60"}`}
+            >
+              {c.name}
+              {data.detectedCityId === c.id ? (
+                <span className="block text-xs font-normal text-[color:var(--panel-text-muted)]">Tu local está acá</span>
+              ) : null}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={data.otherCity}
+          disabled={cityBusy}
+          onClick={() => void chooseCity(null)}
+          className={`rounded-[14px] border-2 px-4 py-3 text-left text-sm font-semibold transition-colors ${data.otherCity ? "border-[#9188F5] bg-[#F4F3FF] text-[#000441]" : "border-[color:var(--panel-border)] text-[color:var(--panel-text)] hover:border-[#9188F5]/60"}`}
+        >
+          Otra ciudad
+        </button>
+      </div>
+      {data.otherCity ? (
+        <div className="grid gap-3 rounded-[14px] bg-[color:var(--panel-surface-subtle)] p-4">
+          <p className="text-sm leading-6 text-[color:var(--panel-text)]">
+            Todavía no tenemos los barrios de tu ciudad. Solo usamos límites oficiales, así que no podemos armar el delivery
+            por barrios ahí. Podés seguir con <strong>retiro en el local</strong> y sumar el delivery cuando la agreguemos.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary" size="sm" loading={cityBusy} onClick={() => void pickupOnly()}>
+              Continuar solo con retiro
+            </Button>
+            <a
+              href={supportWhatsAppHref("Hola, quiero configurar delivery por barrios y mi ciudad todavía no está disponible.")}
+              target="_blank"
+              rel="noreferrer"
+              className="text-sm font-semibold text-[#7C72EC] hover:underline"
+            >
+              Pedir mi ciudad por WhatsApp
+            </a>
+          </div>
+        </div>
+      ) : null}
+      {choosingCity && data.city ? (
+        <button type="button" onClick={() => setChoosingCity(false)} className="justify-self-start text-sm font-semibold text-[#7C72EC] hover:underline">
+          Volver a {data.city.name}
+        </button>
+      ) : null}
+      {problem ? (
+        <p role="alert" className="text-sm text-[color:var(--panel-danger-text)]">
+          {problem}
+        </p>
+      ) : null}
+    </Card>
+  );
 
-  const visible = filterNeighborhoods(neighborhoods, query);
+  if (!data.city || !data.neighborhoods || choosingCity) return cityChooser;
+
+  const urban = urbanBounds(data.neighborhoods);
+    const visible = filterNeighborhoods(neighborhoods, query);
   const count = state.selected.length;
 
   return (
@@ -203,7 +307,10 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState }: 
             <span className="inline-flex min-w-7 items-center justify-center rounded-full bg-[#9188F5] px-2 py-0.5 text-xs font-bold text-white transition-transform">
               {count}
             </span>{" "}
-            {count === 1 ? "barrio elegido" : "barrios elegidos"} en {data.city.name}
+            {count === 1 ? "barrio elegido" : "barrios elegidos"} en {data.city.name} ·{" "}
+            <button type="button" onClick={() => setChoosingCity(true)} className="font-semibold text-[#7C72EC] hover:underline">
+              Cambiar ciudad
+            </button>
           </p>
           <div className="flex gap-2">
             <Button
@@ -228,6 +335,61 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState }: 
           onToggle={(id) => change(toggle(stateRef.current, id))}
           labelFor={labelFor}
         />
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => setExpandedMap(true)}
+          leadingIcon={<Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
+          className="justify-self-start"
+        >
+          Ampliar mapa
+        </Button>
+        {expandedMap && typeof document !== "undefined" ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Mapa ampliado de ${data.city.name}`}
+            className="fixed inset-0 z-[80] flex flex-col gap-3 bg-[#F7F7FB] p-3 sm:inset-6 sm:rounded-[24px] sm:border sm:border-[#ECEBF7] sm:p-5 sm:shadow-[0_20px_60px_rgba(0,4,65,0.18)]"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setExpandedMap(false);
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div role="group" aria-label="Encuadre" className="flex rounded-[12px] bg-[#ECEDF4] p-1">
+                {(["urban", "city"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    aria-pressed={focus === f}
+                    onClick={() => setFocus(f)}
+                    className={`rounded-[9px] px-3 py-1.5 text-xs font-semibold ${focus === f ? "bg-white text-[#000441] shadow-sm" : "text-[color:var(--panel-text-secondary)]"}`}
+                  >
+                    {f === "urban" ? "Zona urbana" : "Toda la ciudad"}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs font-semibold text-[#000441]">{count} elegidos</span>
+              <Button size="sm" variant="primary" autoFocus onClick={() => setExpandedMap(false)}>
+                Listo
+              </Button>
+            </div>
+            <NeighborhoodMap
+              collection={data.neighborhoods}
+              bounds={focus === "urban" && urban ? urban : data.city.bounds}
+              selected={state.selected}
+              store={data.store}
+              onToggle={(id) => change(toggle(stateRef.current, id))}
+              labelFor={labelFor}
+              frameClassName="min-h-0 flex-1"
+            />
+            <p className="text-center text-xs text-[color:var(--panel-text-muted)]">
+              Es solo una vista más grande: tus barrios y tarifas son los mismos.
+            </p>
+          </div>,
+          // En el contenedor del panel (conserva sus colores y tipografía) y
+          // fuera del área con scroll, por encima del botón de ayuda flotante.
+          document.querySelector(".flikker-app-shell") ?? document.body,
+        ) : null}
         <p className="flex items-center gap-1.5 text-xs text-[color:var(--panel-text-muted)]">
           <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           Tocá un barrio para sumarlo o sacarlo. Límites oficiales: {data.city.source.publisher}.
@@ -239,9 +401,65 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState }: 
               Tenías {data.legacyZones.length === 1 ? "una zona" : `${data.legacyZones.length} zonas`} del editor anterior. Siguen
               funcionando hasta que elijas barrios.
             </p>
-            <Button variant="secondary" size="sm" loading={migrating} onClick={() => void migrateLegacy()}>
+            <Button variant="secondary" size="sm" loading={migrating} onClick={() => void openLegacyPreview()}>
               Pasar a barrios
             </Button>
+          </Card>
+        ) : null}
+        {preview ? (
+          <Card className="grid gap-3" role="region" aria-label="Vista previa de la conversión">
+            <div>
+              <h3 className="text-sm font-semibold text-[#000441]">¿Qué barrios querés habilitar?</h3>
+              <p className="mt-0.5 text-xs text-[color:var(--panel-text-muted)]">
+                Marcamos los que tu zona anterior cubría en su mayoría. Los que apenas tocaba quedan sin marcar: revisalos vos.
+                Tus zonas anteriores se guardan como respaldo.
+              </p>
+            </div>
+            <ul className="grid max-h-72 gap-1 overflow-y-auto">
+              {preview.items.map((item) => {
+                const on = preview.checked.includes(item.neighborhoodId);
+                return (
+                  <li key={item.neighborhoodId}>
+                    <label className="flex cursor-pointer items-center gap-3 rounded-[10px] px-2 py-1.5 hover:bg-[color:var(--panel-surface-subtle)]">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() =>
+                          setPreview({
+                            ...preview,
+                            checked: on
+                              ? preview.checked.filter((x) => x !== item.neighborhoodId)
+                              : [...preview.checked, item.neighborhoodId],
+                          })
+                        }
+                        className="h-4 w-4 accent-[#9188F5]"
+                      />
+                      <span className="min-w-0 flex-1 text-sm text-[#000441]">{item.name}</span>
+                      <span className="text-xs text-[color:var(--panel-text-muted)]">cubría {item.coveragePercent}%</span>
+                      <span className="w-20 text-right text-xs font-semibold text-[color:var(--panel-text-secondary)]">
+                        {feeLabel(currency, String(item.fee))}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setPreview(null)}>
+                Cancelar
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={preview.checked.length === 0}
+                onClick={() => {
+                  change(applyLegacyPreview(stateRef.current, preview.items, preview.checked));
+                  setPreview(null);
+                }}
+              >
+                Habilitar {preview.checked.length} {preview.checked.length === 1 ? "barrio" : "barrios"}
+              </Button>
+            </div>
           </Card>
         ) : null}
 

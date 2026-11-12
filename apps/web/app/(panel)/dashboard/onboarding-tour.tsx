@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Flik, { type FlikPose } from "@/components/ui/flik";
 
 const STORAGE_KEY = "flikker-onboarding-completed";
@@ -76,16 +76,28 @@ interface OnboardingTourProps {
 }
 
 interface TravelerCoords {
+  /** Paso al que corresponde: al cambiar de paso, el viejo no se muestra. */
+  key: string;
   startX: number;
   startY: number;
   targetX: number;
   targetY: number;
 }
 
+const noopSubscribe = () => () => {};
+
 export default function OnboardingTour({
   alreadyCompleted = false,
 }: OnboardingTourProps) {
-  const [visible, setVisible] = useState(false);
+  // Solo en el cliente (localStorage/DOM). Sin setState en un efecto y sin
+  // diferencias de hidratación: en el servidor es false.
+  const isClient = useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
+  const [finished, setFinished] = useState(false);
+  const visible = isClient && !alreadyCompleted && !finished;
   const [index, setIndex] = useState(0);
   const [fading, setFading] = useState(false);
   const [traveler, setTraveler] = useState<TravelerCoords | null>(null);
@@ -98,22 +110,17 @@ export default function OnboardingTour({
       return;
     }
     window.localStorage.removeItem(STORAGE_KEY);
-    setVisible(true);
   }, [alreadyCompleted]);
 
   useEffect(() => {
     if (!visible) {
       applyHighlight(null);
-      setTraveler(null);
       return;
     }
     const key = STEPS[index]?.highlight ?? null;
     applyHighlight(key);
 
-    if (!key) {
-      setTraveler(null);
-      return;
-    }
+    if (!key) return;
 
     function computeTraveler() {
       const target = document.querySelector<HTMLElement>(
@@ -130,6 +137,7 @@ export default function OnboardingTour({
       const startX =
         targetCx < startCx ? cardRect.left : cardRect.right;
       setTraveler({
+        key: key!,
         startX,
         startY: startCy,
         targetX: targetCx,
@@ -150,7 +158,7 @@ export default function OnboardingTour({
       window.localStorage.setItem(STORAGE_KEY, "true");
     }
     applyHighlight(null);
-    setVisible(false);
+    setFinished(true);
     void fetch("/api/proxy/auth/me/onboarding-complete", {
       method: "POST",
     }).catch(() => {});
@@ -171,6 +179,8 @@ export default function OnboardingTour({
   if (!visible) return null;
 
   const step = STEPS[index]!;
+  const activeTraveler =
+    traveler && traveler.key === (step.highlight ?? null) ? traveler : null;
 
   return (
     <>
@@ -300,15 +310,15 @@ export default function OnboardingTour({
       </div>
 
       {/* Traveler dot — flies from card edge to highlighted section */}
-      {traveler && !fading && (
+      {activeTraveler && !fading && (
         <div
           className="onboarding-traveler"
           style={
             {
-              "--start-x": `${traveler.startX}px`,
-              "--start-y": `${traveler.startY}px`,
-              "--target-x": `${traveler.targetX}px`,
-              "--target-y": `${traveler.targetY}px`,
+              "--start-x": `${activeTraveler.startX}px`,
+              "--start-y": `${activeTraveler.startY}px`,
+              "--target-x": `${activeTraveler.targetX}px`,
+              "--target-y": `${activeTraveler.targetY}px`,
             } as React.CSSProperties
           }
         />

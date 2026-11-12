@@ -205,3 +205,82 @@ export function feeLabel(currency: string, raw: string): string {
   if (!raw.trim() || !Number.isFinite(n)) return "sin tarifa";
   return n === 0 ? "envío gratis" : `${currency} ${new Intl.NumberFormat("es-UY", { maximumFractionDigits: 2 }).format(n)}`;
 }
+
+type Bounds = [number, number, number, number];
+
+function ringArea(ring: number[][]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    sum += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+  }
+  return Math.abs(sum) / 2;
+}
+
+/**
+ * Encuadre de la "zona urbana" para la vista ampliada: los barrios más
+ * chicos (la mitad de menor superficie, que es donde cuesta tocar) y su
+ * rectángulo. Solo cambia lo que se ve: no toca selección ni cobertura.
+ */
+export function urbanBounds(collection: {
+  features: { geometry: { coordinates: number[][][][] } }[];
+}): Bounds | null {
+  const sized = collection.features.map((f) => ({
+    area: f.geometry.coordinates.reduce((a, poly) => a + ringArea(poly[0] ?? []), 0),
+    rings: f.geometry.coordinates.map((poly) => poly[0] ?? []),
+  }));
+  if (sized.length === 0) return null;
+  const median = [...sized].sort((a, b) => a.area - b.area)[Math.floor(sized.length / 2)].area;
+  const small = sized.filter((s) => s.area <= median);
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  for (const s of small) {
+    for (const ring of s.rings) {
+      for (const [lng, lat] of ring) {
+        minLng = Math.min(minLng, lng);
+        maxLng = Math.max(maxLng, lng);
+        minLat = Math.min(minLat, lat);
+        maxLat = Math.max(maxLat, lat);
+      }
+    }
+  }
+  return Number.isFinite(minLng) ? [minLng, minLat, maxLng, maxLat] : null;
+}
+
+export interface LegacyPreviewItem {
+  neighborhoodId: string;
+  name: string;
+  coveragePercent: number;
+  recommended: boolean;
+  fee: number;
+  minOrderAmount: number | null;
+  etaMinMinutes: number | null;
+  etaMaxMinutes: number | null;
+  freeShippingFrom: number | null;
+  fromZone: string;
+}
+
+/**
+ * Lo que el dueño confirmó en la vista previa se suma a lo que ya tenía
+ * elegido (no lo reemplaza): cada barrio con las condiciones de su zona vieja.
+ */
+export function applyLegacyPreview(
+  state: SelectionState,
+  items: LegacyPreviewItem[],
+  confirmedIds: string[],
+): SelectionState {
+  const chosen = items.filter((i) => confirmedIds.includes(i.neighborhoodId));
+  if (chosen.length === 0) return state;
+  if (state.selected.length === 0) {
+    return stateFromSaved(chosen);
+  }
+  let next = { ...state, overrides: { ...state.overrides } };
+  for (const item of chosen) {
+    if (!next.selected.includes(item.neighborhoodId)) next = toggle(next, item.neighborhoodId);
+    for (const field of CONDITION_FIELDS) {
+      next = setOverride(next, item.neighborhoodId, field, str(item[field]));
+    }
+  }
+  return next;
+}

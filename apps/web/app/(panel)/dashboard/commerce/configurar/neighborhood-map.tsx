@@ -36,6 +36,7 @@ export default function NeighborhoodMap({
   store,
   onToggle,
   labelFor,
+  frameClassName = "aspect-[4/3] sm:aspect-[16/10]",
 }: {
   collection: NeighborhoodCollection;
   /** [minLng, minLat, maxLng, maxLat] de la ciudad */
@@ -45,6 +46,8 @@ export default function NeighborhoodMap({
   onToggle: (id: string) => void;
   /** Texto del globito: nombre y, si está elegido, su tarifa. */
   labelFor: (id: string) => string;
+  /** Proporción del recuadro (la vista ampliada usa uno más alto). */
+  frameClassName?: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -52,6 +55,7 @@ export default function NeighborhoodMap({
   const [failed, setFailed] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const appliedSelection = useRef<Set<string>>(new Set());
+  const boundsRef = useRef(bounds);
   const callbacks = useRef({ onToggle, labelFor });
   useEffect(() => {
     callbacks.current = { onToggle, labelFor };
@@ -64,7 +68,8 @@ export default function NeighborhoodMap({
     let observer: ResizeObserver | null = null;
     let hovered: string | null = null;
     let tipTimer: ReturnType<typeof setTimeout> | null = null;
-    const fit = () => map?.fitBounds(bounds, { padding: 12, animate: false });
+    const fit = () =>
+      map?.fitBounds(boundsRef.current, { padding: 12, animate: false });
 
     void import("maplibre-gl")
       .then((lib) => {
@@ -77,7 +82,7 @@ export default function NeighborhoodMap({
             sources: {},
             layers: [{ id: "bg", type: "background", paint: { "background-color": "rgba(0,0,0,0)" } }],
           },
-          bounds,
+          bounds: boundsRef.current,
           fitBoundsOptions: { padding: 12 },
           // Fijo: nada de arrastrar, zoom, rotar ni inclinar.
           dragPan: false,
@@ -184,7 +189,15 @@ export default function NeighborhoodMap({
     };
     // El mapa se arma una vez por ciudad.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collection, bounds[0], bounds[1], bounds[2], bounds[3]]);
+  }, [collection]);
+
+  // Cambiar el encuadre (vista ampliada) no rearma el mapa ni toca la selección.
+  useEffect(() => {
+    boundsRef.current = bounds;
+    const map = mapRef.current;
+    if (ready && map) map.fitBounds(bounds, { padding: 12, duration: 300 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, bounds[0], bounds[1], bounds[2], bounds[3]]);
 
   // Selección → estado de cada barrio. Sin mover el mapa.
   useEffect(() => {
@@ -201,7 +214,7 @@ export default function NeighborhoodMap({
   }, [ready, selected]);
 
   return (
-    <div className="relative aspect-[4/3] w-full sm:aspect-[16/10] max-w-full overflow-hidden rounded-[22px] border border-[#ECEBF7] bg-[linear-gradient(180deg,#FBFBFE_0%,#F4F4FA_100%)] shadow-[0_10px_30px_rgba(0,4,65,0.06)]">
+    <div className={`relative w-full max-w-full ${frameClassName} overflow-hidden rounded-[22px] border border-[#ECEBF7] bg-[linear-gradient(180deg,#FBFBFE_0%,#F4F4FA_100%)] shadow-[0_10px_30px_rgba(0,4,65,0.06)]`}>
       <div
         ref={container}
         className="h-full w-full"

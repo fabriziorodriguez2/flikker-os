@@ -189,7 +189,9 @@ function CelebrationModal({
 }) {
   const [visible, setVisible] = useState(false);
   const onDoneRef = useRef(onDone);
-  onDoneRef.current = onDone;
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(() => setVisible(true));
@@ -312,6 +314,13 @@ function AppointmentNotificationModal({
   onSubmit: (event: React.FormEvent) => void;
 }) {
   const [timeError, setTimeError] = useState<string | null>(null);
+  // "Ahora" se toma fuera del render (regla de pureza) y se refresca cada
+  // minuto: alcanza para avisar si el turno elegido ya pasó.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const timeParts = appointmentTime ? appointmentTime.split(":") : [];
   const currentHour = timeParts[0] ?? "";
@@ -350,7 +359,7 @@ function AppointmentNotificationModal({
   const isPastToday =
     dayOffset === 0 &&
     selectedDateTime !== null &&
-    selectedDateTime.getTime() < Date.now();
+    selectedDateTime.getTime() < now;
   const preview = buildAppointmentPreview({
     customerName: customer.name,
     businessName,
@@ -927,7 +936,7 @@ export default function CustomersLegacyClient() {
         <div className="flex items-center gap-3 rounded-[10px] border border-[#5C6BC0]/40 bg-[#EEF0FB] px-4 py-3 text-sm">
           <span className="font-semibold text-[#5C6BC0]">Modo campaña</span>
           <span className="text-[#5C6BC0]/80">
-            Elegí los contactos con las casillas y luego hacé clic en "Crear campaña".
+            Elegí los contactos con las casillas y luego hacé clic en &ldquo;Crear campaña&rdquo;.
           </span>
         </div>
       )}
