@@ -1,279 +1,341 @@
-# Flikker Commerce — C2: propuesta técnica
+# Flikker Commerce — C2: plan técnico
 
-Estado: **propuesta, sin implementar.** Requiere aprobación y tres decisiones (ver al final).
+Estado: **plan actualizado, sin implementar**, con las decisiones del 2026-11-12:
 
-C2 cubre el catálogo y la tienda pública. Quedan afuera el carrito, el checkout, los pagos y los pedidos (C3+).
+- tiendas en `*.flikker.uy`;
+- fotos en Supabase Storage;
+- tienda estándar configurable por el comercio;
+- diseños a medida como servicio adicional de Flikker.
+
+Fuera de alcance: carrito, checkout, pagos y pedidos (C3+). Nada se publica: `POST /commerce/publish` sigue en 409 hasta que existan pedidos y un pago verificado.
 
 ---
 
-## 1. Objetivo
+## 0. Dependencias reales encontradas (verificado, solo lectura)
 
-El comercio carga lo que vende y lo ve en una tienda propia, con su marca, en `mitienda.<dominio>`. C2 entrega:
+### DNS, TLS y enrutamiento de `flikker.uy`
 
-- catálogo con categorías, productos, variantes y adicionales;
-- fotos en almacenamiento externo;
-- disponibilidad y stock opcional;
-- tienda pública por subdominio, con un diseño estándar y personalización visual acotada;
-- arquitectura de temas preparada para diseños a medida.
+| Qué | Estado actual |
+|---|---|
+| DNS | Cloudflare (`tate.ns.cloudflare.com`, `dayana.ns.cloudflare.com`) |
+| `flikker.uy` | Apunta a **Vercel** (IP 216.198.79.65); responde 308 a `www`. Certificado Let's Encrypt solo para `flikker.uy` |
+| `www.flikker.uy` | CNAME a Vercel (sitio institucional) |
+| `*.flikker.uy` | **No existe**: un subdominio cualquiera da NXDOMAIN. No hay wildcard ni certificado comodín |
+| App (panel y API) | **Railway**, en `flikker.site` (servidor `railway-hikari`) |
+| Ruteo en la web | `apps/web/proxy.ts` ya intercepta todos los requests y reenvía `x-forwarded-host`: sirve para detectar el subdominio sin infraestructura nueva |
 
-En C2 la tienda **no se publica**. `POST /commerce/publish` sigue en 409 hasta que existan pedidos y un pago verificado (C3). El dueño ve su tienda en **vista previa**. La URL pública responde 404 hasta que el estado sea `ACTIVE`.
+Lo que hay que agregar, **sin tocar el apex ni `www`**, que siguen en Vercel. Todo requiere tu autorización, porque es DNS de producción:
 
-## 2. Qué se reutiliza de C1
+1. **En Railway** (servicio web): dominio personalizado `*.flikker.uy`. Railway entrega 2 CNAME y 1 TXT:
+   - `*.flikker.uy` → destino de Railway (puede ir con proxy de Cloudflare);
+   - `_acme-challenge.flikker.uy` → Railway, **sin proxy** (nube gris), para emitir el certificado;
+   - TXT de verificación. Sin él, el comodín no se verifica.
+2. **En Cloudflare:**
+   - SSL **Full**: Railway indica que *Full (Strict) no funciona como se espera* con comodines.
+   - El modo SSL es de toda la zona y hoy el apex sirve Vercel. Para no bajar el nivel de `flikker.uy` y `www`, la propuesta es una **Configuration Rule** que fije "Full" solo para `*.flikker.uy`. Hay que revisar el modo actual antes de tocar nada.
+   - Universal SSL de Cloudflare cubre el comodín de primer nivel (`*.flikker.uy`). No hace falta Advanced Certificate Manager.
+3. **Límite de dominios en Railway:** Hobby admite 2 por servicio y Pro 20. El servicio web ya tiene `flikker.site` (y quizás `www`). **Hay que confirmar el plan**: en Hobby el comodín puede no entrar.
+4. **Propagación:** hasta 72 h según Railway. Mientras tanto, la vista previa vive en el panel (`flikker.site`), no en `flikker.uy`.
+
+**Aislamiento por dominio:** la sesión del panel vive en `flikker.site`. Las tiendas en `flikker.uy` no comparten cookies con el panel: una tienda nunca puede leer la sesión del dueño.
+
+### Supabase Storage
+
+- **Hoy Supabase es solo la base Postgres.** El repo no tiene SDK de Supabase, ni variables `SUPABASE_*` o de Storage, ni código de buckets.
+- El usuario de la base no tiene permiso sobre el esquema `storage`. No se pudo listar buckets, lo que es consistente con que Storage no se usa.
+- **Plan actual: no verificable desde el repo.** Hay que mirarlo en el dashboard.
+- Datos de la base hoy (solo lectura):
+  - 51 MB en total;
+  - 4 logos guardados como data URI (0,4 MB);
+  - las tablas de Commerce todavía no existen en producción.
+
+| Límite | Free | Pro |
+|---|---|---|
+| Almacenamiento incluido | 1 GB | 100 GB |
+| Subida máxima por archivo | 50 MB | 500 GB |
+| Egress | 5 GB | 250 GB |
+| Egress cacheado | 5 GB | 250 GB |
+| Image Transformations | **No** | Sí (100 imágenes origen, después USD 5 cada 1.000) |
+| Pausa por inactividad | A la semana | Nunca |
+
+**Lo que necesito para C2.1:**
+- `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`, **solo en el backend**, nunca en la web.
+- Un proyecto o entorno de desarrollo separado, o al menos buckets propios de desarrollo, para no probar contra producción.
+- Crear los buckets de producción requiere tu autorización.
+
+### Geoapify (verificado con la clave real, 10 créditos)
+
+`GEOAPIFY_API_KEY` está en `apps/api/.env`. No se mostró ni se registró. **Resultado: 8 de 10 direcciones a 150 m o menos.**
+
+| Dirección | Error | Confianza | Observación |
+|---|---|---|---|
+| Buenos Aires 678 | 40 m | 1 | OK |
+| José Ellauri 350 | 55 m | 1 | OK |
+| Bulevar Artigas 1825 | 12 m | 0,9 | OK |
+| Av. Luis A. de Herrera 1290 | 40 m | 1 | OK |
+| Av. 18 de Julio 1360 | 98 m | 1 | OK |
+| Plaza Independencia | 53 m | 1 | OK |
+| Palacio Legislativo | 21 m | 1 | OK |
+| Estadio Centenario | 20 m | 1 | OK |
+| **Av. Brasil 2800** | **302 m** | 0,75 | Interpolado sobre la avenida. Ojo: mi coordenada de referencia también era aproximada |
+| **Rambla Gandhi y Ellauri** | **9.713 m** | 0,5 | **Incorrecta.** No interpreta esquinas con "y" y devuelve el centro de Montevideo |
+
+**Corrección propuesta (C2.0, chica, antes de C2.1):**
+- descartar resultados de nivel ciudad, departamento o país, o con confianza < 0,6;
+- marcar "ubicación aproximada, ajustá el pin" entre 0,6 y 0,95;
+- si una búsqueda de esquina no da resultado de calle, pedir una dirección con número.
+
+Es la única dirección incorrecta, y hoy el dueño ya la corrige con el pin. Pero no conviene que el sistema proponga el centro de la ciudad como si fuera una dirección.
+
+---
+
+## 1. Qué se reutiliza de C1
 
 | De C1 | Uso en C2 |
 |---|---|
-| `CommerceStore`: nombre, descripción, logo, portada, colores, subdominio, horarios, moneda, zona horaria | Encabezado de la tienda, moneda de los precios, "Abierto ahora" |
-| Estados y `publicationBlockers` | Se suman bloqueos de C2: catálogo sin productos activos, fotos pendientes |
-| Guards `JwtGuard → TenantGuard → CheckinV2Guard → RolesGuard` | Igual en todos los endpoints del panel |
-| Patrón de asistente, autoguardado, `readApiError`, componentes del panel | Editor de productos y página "Diseño de la tienda" |
-| Barrios y `POST /commerce/coverage` | Bloque "¿Llega a tu casa?" en la tienda (solo consulta) |
-| `public-experience-theme.ts` / `loyalty-card-theme.ts` (contraste medido) | Colores de la tienda: el dueño no puede dejarla ilegible |
-| Throttler de `/public`, `AuditService`, scripts de datos | Endpoints públicos, auditoría de cambios de precio |
-| Logo y portada como data URI | Se migran a almacenamiento externo (C2.1) |
+| `CommerceStore`: identidad, colores, subdominio, horarios, moneda, zona horaria, estados y `publicationBlockers` | Encabezado de la tienda, precios, "Abierto ahora". Se suman bloqueos: sin productos activos, fotos pendientes |
+| Guards `JwtGuard → TenantGuard → CheckinV2Guard → RolesGuard` | Igual en todo el panel |
+| Asistente, autoguardado, `readApiError`, componentes del panel | Editor de productos y "Diseño de la tienda" |
+| Barrios y `POST /commerce/coverage` | "¿Llega a tu casa?" en la tienda (solo consulta) |
+| `public-experience-theme.ts` (contraste medido) | Colores de la tienda siempre legibles |
+| Throttler de `/public`, `AuditService` | API pública, auditoría de precios y estado |
+| `COMMERCE_STORE_DOMAIN` (ya vale `flikker.uy`) y reglas de subdominio | Ruteo `*.flikker.uy` |
+| BullMQ y Redis (workers existentes) | Procesado de fotos fuera del request |
 
-## 3. Modelo de datos (Prisma, todo aditivo)
+## 2. Modelo de datos (Prisma, todo aditivo)
 
-Todas las tablas llevan `businessId`, con índice, y `storeId`. Borrar archiva (`archivedAt`). Los precios son `Decimal(12,2)` en la moneda de la tienda.
+Todas las tablas llevan `businessId` (con índice) y `storeId`. Borrar archiva. Los precios son `Decimal(12,2)` en la moneda de la tienda.
 
 ```prisma
-enum CommerceProductStatus { DRAFT ACTIVE HIDDEN }      // HIDDEN: existe pero no se ve
-enum CommerceAvailability  { AVAILABLE SOLD_OUT }        // "Agotado hoy", manual
-enum CommerceMediaStatus   { PENDING READY REJECTED }
+enum CommerceProductStatus { DRAFT ACTIVE HIDDEN }
+enum CommerceAvailability  { AVAILABLE SOLD_OUT }      // "Agotado hoy" manual
+enum CommerceMediaStatus   { UPLOADING PROCESSING READY REJECTED }
 enum CommerceMediaOwner    { PRODUCT STORE_LOGO STORE_COVER CATEGORY }
 
-model CommerceCategory {
-  id, businessId, storeId
-  name        String            // 1-60
-  slug        String            // único por tienda
-  description String?
-  position    Int
-  active      Boolean @default(true)
-  archivedAt  DateTime?
-  @@unique([storeId, slug])
-}
+model CommerceCategory { id, businessId, storeId, name, slug, description?, position, active, archivedAt  @@unique([storeId, slug]) }
 
 model CommerceProduct {
-  id, businessId, storeId
-  categoryId      String?        // un producto, una categoría (simple; ver riesgos)
-  name            String         // 1-80
-  slug            String         // único por tienda
-  description     String?        // texto plano, 1.000 máx.
-  price           Decimal        // precio base (o "desde" si tiene variantes)
-  compareAtPrice  Decimal?       // precio tachado, opcional
+  id, businessId, storeId, categoryId?
+  name, slug, description?
+  price           Decimal          // base o "desde" si tiene variantes
+  compareAtPrice  Decimal?
   status          CommerceProductStatus @default(DRAFT)
   availability    CommerceAvailability  @default(AVAILABLE)
   trackStock      Boolean @default(false)
-  stockQuantity   Int?           // solo si trackStock; 0 => agotado automático
+  stockQuantity   Int?
   featured        Boolean @default(false)
-  variantLabel    String?        // "Tamaño" (un eje de variantes en C2)
+  variantLabel    String?          // "Tamaño" (un eje en C2)
   position        Int
-  version         Int @default(0)  // bloqueo optimista en ediciones
+  version         Int @default(0)  // bloqueo optimista
   archivedAt      DateTime?
   @@unique([storeId, slug])
-  @@index([storeId, status, position])
 }
 
-model CommerceProductVariant {     // "Chica / Mediana / Grande"
-  id, businessId, productId
-  name           String
-  price          Decimal          // precio absoluto, no diferencia: más claro para el dueño
-  trackStock     Boolean @default(false)
-  stockQuantity  Int?
-  active         Boolean @default(true)
-  position       Int
-  archivedAt     DateTime?
-}
-
-model CommerceModifierGroup {      // "Adicionales", "Elegí tu salsa" — reutilizable
-  id, businessId, storeId
-  name       String
-  minSelect  Int @default(0)
-  maxSelect  Int @default(1)      // validado: 0 <= min <= max <= opciones
-  archivedAt DateTime?
-}
-model CommerceModifierOption {
-  id, businessId, groupId
-  name       String
-  priceDelta Decimal @default(0)  // +40 por "extra queso"; >= 0
-  active     Boolean @default(true)
-  position   Int
-}
+model CommerceProductVariant { id, businessId, productId, name, price Decimal, trackStock, stockQuantity?, active, position, archivedAt }
+model CommerceModifierGroup  { id, businessId, storeId, name, minSelect, maxSelect, archivedAt }   // reutilizable
+model CommerceModifierOption { id, businessId, groupId, name, priceDelta Decimal, active, position }
 model CommerceProductModifierGroup { productId, groupId, position  @@id([productId, groupId]) }
 
 model CommerceMedia {
   id, businessId, storeId
-  owner       CommerceMediaOwner
-  ownerId     String?             // productId / categoryId
-  storageKey  String @unique      // commerce/{businessId}/{mediaId}/original
-  variants    Json?               // { "400": url, "800": url, "1600": url } (webp)
-  mimeType, sizeBytes, width, height
-  alt         String?
-  position    Int
-  status      CommerceMediaStatus @default(PENDING)
-  checksum    String?
+  owner        CommerceMediaOwner
+  ownerId      String?
+  status       CommerceMediaStatus @default(UPLOADING)
+  /// Ruta del original en el bucket privado. La genera el backend.
+  originalPath String
+  /// Tamaños generados: { thumb, sm, md, lg } → ruta. Sin URLs: se arman al servir.
+  renditions   Json?
+  /// Si las renditions están copiadas al bucket público (solo producto ACTIVE).
+  publishedAt  DateTime?
+  version      Int @default(1)     // cambia la URL al reemplazar: caché sin invalidar
+  mimeType, sizeBytes, width, height, checksum
+  alt          String?
+  position     Int
   createdAt, archivedAt
+  @@index([ownerId, position])
 }
 ```
 
 Columnas nuevas en `CommerceStore`:
 
-- `themeKey` (`'standard'` por defecto);
-- `themeSettings Json?` (validado, ver §7);
-- `logoMediaId?` y `coverMediaId?`.
+- `logoMediaId?` y `coverMediaId?`;
+- `themeKey @default("standard")`;
+- `themeSettings Json?`.
 
-`logoUrl` y `coverImageUrl` quedan como respaldo durante la migración.
+## 3. Fotos en Supabase Storage (C2.1)
 
-**Límites del MVP:**
-- 1.000 productos por tienda;
-- 20 variantes por producto;
-- 10 grupos de adicionales por producto;
-- 30 opciones por grupo;
-- 8 fotos por producto.
+### Abstracción
 
-## 4. Fotos y almacenamiento externo
+```ts
+interface ObjectStorage {
+  createSignedUpload(bucket, path, opts: { contentType: string }): Promise<{ url: string; token: string; expiresAt: Date }>;
+  download(bucket, path): Promise<Buffer>;
+  put(bucket, path, bytes, opts: { contentType: string; cacheControl: string; upsert?: boolean }): Promise<void>;
+  copy(fromBucket, fromPath, toBucket, toPath): Promise<void>;
+  remove(bucket, paths: string[]): Promise<void>;
+  signedReadUrl(bucket, path, ttlSeconds): Promise<string>;
+  publicUrl(bucket, path): string;
+}
+```
 
-Se usa una interfaz `ObjectStorage` (`presignPut`, `head`, `getRange`, `delete`, `publicUrl`) con dos implementaciones:
+- **`SupabaseObjectStorage`**: con `@supabase/storage-js`, el cliente oficial solo de Storage, más liviano que el SDK completo. Usa la *service role key*, solo en el backend.
+- **`LocalObjectStorage`**: disco, para desarrollo y tests (CI sin red).
+- Migrar a R2 = otra implementación de la interfaz. Commerce no cambia.
 
-- **S3 compatible** (R2, Supabase Storage o AWS S3);
-- **disco local**, para desarrollo y tests.
+### Buckets y rutas aisladas
 
-**Flujo** (el archivo nunca pasa por la API; los bytes sí se verifican en el servidor):
+| Bucket | Acceso | Contenido |
+|---|---|---|
+| `commerce-private` | **Privado**. Límite de bucket 10 MB y tipos `image/jpeg`, `image/png`, `image/webp`, `image/heic` | Originales subidos y versiones de productos en borrador, ocultos o de tiendas no publicadas |
+| `commerce-public` | Público, solo lectura | Versiones optimizadas de productos `ACTIVE` de tiendas publicables. Nada más |
+
+- Rutas: `{businessId}/{storeId}/{mediaId}/v{version}/{rendition}.webp`. Todos los segmentos los genera el backend; ningún path viene del cliente.
+- En los buckets no hay políticas para `anon` ni `authenticated`: todo pasa por el backend con la service role.
+
+### Flujo
 
 1. `POST /commerce/media/uploads { owner, ownerId?, contentType, sizeBytes }`.
-   - Valida la pertenencia del dueño, el tipo (JPEG, PNG, WebP o AVIF; no SVG) y el tamaño (≤ 8 MB).
-   - Crea `CommerceMedia` en estado PENDING y devuelve una URL firmada de PUT, válida 5 minutos, con el tipo y tamaño fijados.
-2. El navegador sube directo al bucket.
-3. `POST /commerce/media/:id/complete`.
-   - `head` y lectura de los primeros bytes: verifica tamaño y tipo real por magic bytes.
-   - Encola el procesado con BullMQ, que ya está en el stack.
-4. El worker usa `sharp`: quita EXIF (incluido el GPS), corrige la rotación y genera WebP de 400, 800 y 1600 px.
-   - Marca READY o REJECTED.
-   - Los originales y las variantes huérfanas se limpian a las 24 h.
-5. **Tenancy:** el `storageKey` lo genera siempre el servidor. Un id de otro negocio da 404.
+   - Valida rol, pertenencia del producto, tipo declarado, tamaño (≤ 10 MB) y límite de fotos por producto.
+   - Crea `CommerceMedia` en `UPLOADING` y devuelve una **URL firmada de subida** (`createSignedUploadUrl`) con su token.
+2. El navegador sube directo a `commerce-private`. El bucket rechaza tipos y tamaños fuera de su límite.
+3. `POST /commerce/media/:id/complete`. El backend:
+   - descarga el original;
+   - **verifica formato real por magic bytes** y dimensiones (mínimo 300 px, máximo 8.000 px);
+   - pasa a `PROCESSING` y encola el trabajo.
+4. El worker usa `sharp`:
+   - `rotate()` según EXIF y después **quita todos los metadatos**, GPS incluido (sharp no copia metadatos salvo que se pida);
+   - genera versiones WebP: `thumb` 200×200 recortada (miniatura del catálogo), `sm` 400, `md` 800 y `lg` 1600;
+   - las guarda en `commerce-private`, borra el original subido y marca `READY`;
+   - una imagen inválida queda `REJECTED`, con el motivo visible para el dueño.
+5. **Publicar fotos:** cuando el producto pasa a `ACTIVE` y la tienda está `ACTIVE` (C3), las versiones se copian a `commerce-public` con `cacheControl: public, max-age=31536000, immutable`.
+   - Si el producto vuelve a `DRAFT` o `HIDDEN`, o se archiva, se borran de `commerce-public`.
+   - En C2, como nada se publica, el bucket público queda vacío. La vista previa usa **URLs firmadas** del privado (TTL 1 h).
+
+**Ningún archivo nuevo va a Postgres:** la base solo guarda rutas y metadatos. Los 4 logos en data URI se migran con un script idempotente, y las columnas viejas quedan como respaldo.
+
+### Orden, reemplazo y borrado seguros
+
+- **Orden:** `CommerceMedia.position` y `POST /commerce/products/:id/media/reorder` (lista completa, validada).
+- **Reemplazar:** se sube una foto nueva (otro `mediaId`, URL nueva). Cuando está `READY` toma la posición de la anterior, que se archiva. Nunca se sobrescribe un archivo en uso.
+- **Borrar:** primero se archiva la fila y deja de servirse. Los archivos se eliminan en un job con reintentos. Las fotos huérfanas (`UPLOADING` de más de 24 h) se limpian solas.
+
+### Caché y optimización sin Image Transformations (compatible con Free)
+
+- Los tamaños se generan al subir (sharp), no al servir: no depende de la función Pro.
+- Las URLs públicas cambian con `v{version}`, así que el `max-age` de un año es seguro y no hace falta invalidar.
+- En la tienda, `next/image` usa un **loader propio** que elige `sm`, `md` o `lg` según el ancho. Next no reprocesa (`unoptimized` por imagen): se evita pagar dos veces la optimización.
+- `remotePatterns` se restringe a `<proyecto>.supabase.co/storage/v1/object/public/commerce-public/**`.
+
+### Presupuesto en Free
+
+Una foto procesada pesa unos 250 KB entre todos sus tamaños, y el original se borra. Con 1 GB entran alrededor de 4.000 fotos. Los 5 GB de egress alcanzan para el piloto con miniaturas de unos 15 KB. Hay que vigilar dos cosas:
+
+- **Cuotas:** se suma una alerta interna al 70 % de uso, con un conteo de bytes por negocio en `CommerceMedia`.
+- **Pausa del proyecto Free tras 1 semana sin actividad:** con la app en uso diario no debería pasar. Pero si la base y el storage comparten proyecto, una pausa afecta a toda la plataforma.
+
+Recomiendo pasar a Pro **antes de publicar tiendas reales** (C3).
 
 **Dependencias nuevas:**
-- `@aws-sdk/client-s3` + `@aws-sdk/s3-request-presigner`: un solo cliente sirve para R2, Supabase y S3.
-- `sharp`: procesado de imágenes; corre en el worker, no en el request.
+- `@supabase/storage-js`: cliente oficial de Storage.
+- `sharp`: procesado de imágenes. Binario nativo: hay que validar el build del Dockerfile al inicio de C2.1.
 
-**Recomendación de proveedor: Cloudflare R2.** No cobra salida de datos, que es lo que más pesa en una tienda pública. Es compatible con S3 y suma un CDN con dominio propio (`img.<dominio>`).
+## 4. Catálogo (C2.2) y variantes y adicionales (C2.3)
 
-**Alternativa: Supabase Storage.** Tiene la ventaja de que ya existe un proyecto. Antes habría que confirmar plan, cuotas y que no comparta el bucket con nada productivo.
+- **Categorías:** CRUD, orden y slug único por tienda.
+- **Productos:**
+  - estado y "Agotado hoy";
+  - stock opcional por producto o variante (0 = agotado, sin reservas hasta C3);
+  - destacados, precio tachado y bloqueo optimista (`version`).
+- **Variantes:** un eje ("Tamaño"), con precio absoluto por variante.
+- **Adicionales:** grupos reutilizables entre productos, con mínimo y máximo validados (0 ≤ mín ≤ máx ≤ cantidad de opciones) y precio adicional ≥ 0.
+- **Límites:**
+  - 1.000 productos;
+  - 20 variantes por producto;
+  - 10 grupos por producto;
+  - 30 opciones por grupo;
+  - 8 fotos por producto.
+- `AuditLog` registra los cambios de precio y estado.
 
-**Migración de logo y portada:** un script idempotente sube los data URI existentes como `CommerceMedia` y llena `logoMediaId` y `coverMediaId`. Las columnas viejas no se borran en C2.
+## 5. Tienda pública en `*.flikker.uy` (C2.4)
 
-## 5. Disponibilidad y stock (opcional)
-
-- `status` decide si el producto existe para el público: `DRAFT` no se ve, `HIDDEN` se oculta sin borrar.
-- `availability = SOLD_OUT` es el "Agotado hoy" manual: se muestra, pero no se puede pedir (en C3).
-- Stock opcional, por producto o por variante (`trackStock` + `stockQuantity`). Con 0, la tienda lo muestra agotado sin tocar `availability`.
-  - En C2 el stock es un número que el dueño edita.
-  - El descuento real, con reserva al pagar, llega en C3 con pedidos: tabla de movimientos e idempotencia por pedido.
-- **Fuera de C2:** disponibilidad por horario de cada producto ("solo al mediodía"). El modelo lo admite después con una columna `availabilitySchedule Json?`.
-
-## 6. Tienda pública con subdominio
-
-- **DNS y TLS:**
-  - Registro comodín `*.<dominio>` apuntando al servicio web.
-  - Dominio comodín en Railway, que emite certificados por subdominio. Hay que confirmarlo en la cuenta.
-  - Mientras tanto hay una ruta de respaldo por path: `<app>/t/<subdominio>`.
-- **Ruteo:** `apps/web/proxy.ts` ya intercepta todos los requests.
-  - Si el host es `<sub>.<COMMERCE_STORE_DOMAIN>`, hace un rewrite interno a `app/(storefront)/tienda/[subdomain]/...`, un grupo de rutas separado del panel, sin sesión ni layout del panel.
+- **Ruteo:**
+  - `proxy.ts` detecta `{sub}.flikker.uy`, sin contar `www` ni el apex, que siguen en Vercel.
+  - Hace un rewrite interno a `app/(storefront)/tienda/[subdomain]/...`, un grupo sin sesión ni layout del panel.
   - Los subdominios reservados nunca se rutean.
-- **API pública** (`/public/stores/...`, con throttler):
+- **API pública** (con throttler):
 
   | Endpoint | Devuelve |
   |---|---|
-  | `GET /public/stores/:subdomain` | Identidad, tema, horarios, estado "abierto ahora", modalidades |
-  | `GET /public/stores/:subdomain/catalog` | Categorías activas y productos `ACTIVE`, con variantes, adicionales y fotos READY |
-  | `POST /public/stores/:subdomain/coverage` | ¿Llega a esta dirección? Solo dice sí o no, el barrio y la tarifa |
+  | `GET /public/stores/:subdomain` | Datos de la tienda |
+  | `GET /public/stores/:subdomain/catalog` | Catálogo |
+  | `POST /public/stores/:subdomain/coverage` | Cobertura |
 
-  - Solo campos públicos: sin `businessId`, costos, stock exacto (solo "agotado"), ni emails internos.
-  - Responde 404 si la tienda no está `ACTIVE`.
-- **Vista previa del dueño:** misma pantalla, con un token HMAC de 24 h (`/dashboard/commerce/vista-previa` y un link para compartir internamente). Ignora el estado, lleva `noindex` y una franja "Vista previa: tu tienda todavía no está publicada".
+  - Solo campos públicos: sin `businessId`, stock exacto, emails ni costos.
+  - **404 si la tienda no está `ACTIVE`**: en C2, siempre.
+- **Vista previa del dueño:** en el panel (`flikker.site/dashboard/commerce/vista-previa`), con un token HMAC de 24 h para compartir internamente.
+  - `noindex`, con una franja "Vista previa".
+  - Fotos por URL firmada del bucket privado.
 - **Rendimiento y SEO:**
-  - Server Components, con caché de datos y `revalidateTag('store:<id>')` al editar el catálogo.
+  - Server Components, `revalidateTag` al editar.
   - Metadata y Open Graph por tienda; `sitemap.xml` y `robots.txt` por subdominio, con `noindex` hasta `ACTIVE`.
-  - Imágenes con `next/image` desde el CDN, con `remotePatterns` restringido al dominio de imágenes.
+- **Puesta en marcha del dominio:** se configura cuando lo autorices (§0). Hasta entonces, el ruteo por subdominio se prueba en local con hosts de prueba (`cafelaesquina.localhost`) y tests del proxy.
 
-## 7. Personalización y diseños
+## 6. Personalización (C2.5)
 
-- **Diseño estándar ("Clásico Flikker"):** el mismo cuidado visual del panel.
-  - Encabezado con portada y logo.
-  - Navegación de categorías fija al hacer scroll.
-  - Destacados.
-  - Tarjetas de producto con foto, precio y "Agotado".
-  - Ficha con variantes y adicionales (solo informativa en C2).
-  - Horarios, modalidades y "¿Llega a tu casa?".
-  - Mobile primero.
-- **Personalización acotada (`themeSettings`, validado en el servidor):**
-  - Colores: los de la identidad, con contraste medido (reusa `public-experience-theme.ts`).
-  - Estilo de tarjetas (foto grande o compacta), radio de bordes y densidad.
-  - Tipografía elegida de una lista cerrada de 4 pares.
-  - Mostrar u ocultar secciones (destacados, horarios, cobertura).
-  - Vista previa en vivo dentro de "Diseño de la tienda".
-- **Diseños a medida:** un registro de temas en código (`storefront/themes/<key>`).
-  - Todos reciben el mismo contrato tipado `StorefrontData` y exportan los mismos slots.
-  - `themeKey` elige el tema.
-  - Los hace el equipo de Flikker, con revisión y tests de contrato y accesibilidad.
-  - **No se acepta HTML, CSS ni JS del comercio**, por riesgo de XSS, suplantación y tiendas rotas.
-  - Así un diseño especial se vende sin abrir un page builder, que está fuera de alcance.
+- **Tienda estándar, configurable por el comercio** (`themeSettings`, validado en el servidor). Página "Diseño de la tienda" con vista previa en vivo:
+  - colores de la identidad, con contraste medido;
+  - estilo de tarjetas (foto grande o compacta), bordes y densidad;
+  - tipografía de una lista cerrada de 4 pares;
+  - mostrar u ocultar secciones (destacados, horarios, "¿Llega a tu casa?");
+  - orden de categorías.
+- **Diseños personalizados (servicio adicional de Flikker):** un registro de temas en código (`storefront/themes/<key>`).
+  - Todos reciben el mismo contrato tipado `StorefrontData` y los mismos slots.
+  - `themeKey` lo asigna Flikker. El comercio no lo elige ni lo edita.
+  - Cada tema pasa tests de contrato y de accesibilidad.
+  - **No se acepta HTML, CSS ni JS del comercio.**
+  - El cobro del servicio queda fuera del sistema. No se toca facturación.
 
-## 8. Interfaces del panel
+## 7. Migraciones (todas aditivas, se aplican en producción solo con tu OK)
 
-| Ruta | Contenido |
-|---|---|
-| `/dashboard/commerce/catalogo` | Lista con búsqueda, filtros (categoría, estado, agotados) y orden por arrastre, con alternativa de teclado (subir/bajar) |
-| `/dashboard/commerce/catalogo/[id]` | Editor por secciones con autoguardado: datos, precio, fotos (subida múltiple con progreso), variantes, adicionales, disponibilidad y stock |
-| `/dashboard/commerce/categorias` | Categorías y grupos de adicionales reutilizables |
-| `/dashboard/commerce/diseno` | Personalización con vista previa en vivo |
-| Administración de la tienda (C1) | Suma un checklist "Para publicar" con los bloqueos reales |
-
-**Endpoints del panel** (OWNER y ADMIN), todos bajo `/commerce`:
-
-- `categories` y `products`: CRUD.
-- `products/:id/variants` y `modifier-groups`.
-- `products/reorder`.
-- `media/uploads`, `media/:id/complete`, `media/:id` (DELETE archiva).
-- `theme`.
-
-Los cambios de precio y estado quedan en `AuditLog`.
-
-## 9. Migraciones (todas aditivas)
-
-1. `commerce_c2_media`: `CommerceMedia`, sus enums, y `logoMediaId` y `coverMediaId` en `CommerceStore`.
+1. `commerce_c2_media`: `CommerceMedia`, enums, `logoMediaId` y `coverMediaId`.
 2. `commerce_c2_catalog`: categorías, productos y variantes.
 3. `commerce_c2_modifiers`: grupos, opciones y la tabla puente.
 4. `commerce_c2_theme`: `themeKey` y `themeSettings`.
 
-Ninguna toca tablas existentes, salvo columnas nullable en `commerce_stores`.
+Los buckets **no son migraciones de Prisma**. Se crean con un script idempotente (`scripts/storage-setup.cjs`, con nombres, privacidad, límite de tamaño y tipos). Corre contra desarrollo libremente y contra producción solo con autorización.
 
-## 10. Fases
-
-Cada fase tiene su rama de trabajo, tests y una verificación en la app local.
+## 8. Fases
 
 | Fase | Contenido | Tests clave |
 |---|---|---|
-| **C2.1 Fotos** | `ObjectStorage` (local y S3), subida firmada, verificación, worker `sharp`, migración de logo y portada | Tipos y tamaños, magic bytes, EXIF quitado, tenancy de keys, huérfanos |
-| **C2.2 Catálogo base** | Categorías, productos, estado, disponibilidad y stock; lista y editor en el panel | CRUD, slugs, límites, precios Decimal, bloqueo optimista, aislamiento |
-| **C2.3 Variantes y adicionales** | Un eje de variantes, grupos reutilizables con mín. y máx. | Reglas min/max, precios, reutilización entre productos |
-| **C2.4 Tienda pública** | Grupo `(storefront)`, ruteo por subdominio y ruta de respaldo, API pública, vista previa con token, SEO y `noindex` | Solo `ACTIVE` público, campos expuestos (contrato), token, reservados, rendimiento |
-| **C2.5 Personalización y temas** | `themeSettings`, página Diseño, registro de temas y contrato | Contraste, validación de settings, contrato de temas, accesibilidad (teclado, foco, alt) |
+| **C2.0** (chica) | Filtro de resultados de Geoapify: descarta nivel ciudad, marca "aproximado" | Respuestas de ciudad descartadas, umbrales |
+| **C2.1 Fotos** | `ObjectStorage` (Supabase y local), buckets, subida firmada, verificación, worker sharp, orden, reemplazo, borrado, migración de logos | Magic bytes, EXIF quitado, tamaños, rutas por negocio (tenancy), privado no expuesto, huérfanos, reemplazo sin perder la foto |
+| **C2.2 Catálogo** | Categorías y productos, estado, disponibilidad y stock; lista y editor | CRUD, slugs, límites, Decimal, bloqueo optimista, aislamiento |
+| **C2.3 Variantes y adicionales** | Eje de variantes, grupos reutilizables | min/max, precios, reutilización |
+| **C2.4 Tienda pública** | `(storefront)`, ruteo `*.flikker.uy`, API pública, vista previa, SEO | Solo `ACTIVE` público, contrato de campos, reservados, token |
+| **C2.5 Personalización y temas** | `themeSettings`, página Diseño, registro de temas | Contraste, validación, contrato de temas, accesibilidad |
 
-## 11. Riesgos
+## 9. Riesgos
 
-- **Wildcard en Railway:** hay que confirmar soporte y certificados en la cuenta real. Si no hay, la ruta por path cubre la vista previa.
-- **Costo de imágenes:** sin CDN de salida gratuita, las tiendas con mucho tráfico pesan. Esto motiva R2.
-- **`sharp` en el contenedor:** binario nativo. Hay que validar el build del Dockerfile (Alpine o Debian) antes de C2.1.
-- **Un producto, una categoría:** es simple para el dueño. Varias categorías por producto requeriría una tabla puente, que se puede sumar sin romper.
-- **Un solo eje de variantes:** cubre tamaños y sabores. "Talle × color" queda para después; el modelo se puede extender.
-- **Stock sin reservas hasta C3:** el número puede quedar desactualizado si se vende por otro canal.
+- **Supabase Free:**
+  - 1 GB y 5 GB de egress.
+  - Pausa del proyecto por inactividad, que comparte la base productiva.
+  - Sin transformaciones: mitigado generando los tamaños al subir.
+  - Pasar a Pro antes de C3.
+- **Comodín en Railway:**
+  - posible límite de dominios en Hobby;
+  - Cloudflare en "Full" (no Strict) solo para `*.flikker.uy`;
+  - hasta 72 h de propagación.
+- **`sharp` en el contenedor:** validar el build antes de avanzar.
+- **Proyecto único de Supabase:** si desarrollo usa el mismo proyecto que producción, hay riesgo de mezclar datos. Recomiendo buckets o un proyecto de desarrollo separados.
+- **Geoapify:** las esquinas con "y" fallan. Se mitiga en C2.0 y con el pin manual.
 
-## 12. Decisiones que necesito
+## 10. Lo que necesito para empezar
 
-1. **Almacenamiento:** Cloudflare R2 (recomendado), Supabase Storage o AWS S3. Hacen falta un bucket y credenciales de un entorno no productivo para desarrollar.
-2. **Dominio de tiendas:** `flikker.uy` (¿está registrado y lo controlamos?) o un subdominio de `flikker.site` (por ejemplo `*.tiendas.flikker.site`). También hay que definir quién configura el DNS comodín.
-3. **Diseños a medida:** confirmar que serán temas hechos por Flikker (recomendado) y no edición libre por el comercio.
-
-## 13. Fuera de alcance de C2
-
-Carrito, checkout, pagos, pedidos, reservas de stock, cupones, integración de compras con sellos y beneficios (C3+), page builder y dominios propios del comercio (`www.mitienda.com`).
+1. **Supabase:**
+   - plan actual del proyecto;
+   - `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` de un entorno de desarrollo (o permiso para crear buckets de desarrollo en el proyecto actual);
+   - después, OK para crear los buckets de producción.
+2. **Railway:** plan del servicio web, por el límite de dominios.
+3. **Cloudflare:** OK para agregar el comodín `*.flikker.uy`, `_acme-challenge` y el TXT, y la regla SSL "Full" solo para el comodín. Lo hacés vos o me das acceso. No se toca nada de producción sin tu autorización.
+4. Aprobación de C2.0 (filtro de Geoapify) y de este plan.
