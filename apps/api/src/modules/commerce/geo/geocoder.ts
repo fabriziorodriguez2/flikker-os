@@ -404,7 +404,7 @@ export class GeocodingService {
         await this.provider.search(query, countryCode, near)
       ).slice(0, MAX_RESULTS);
       if (this.cache.size >= CACHE_MAX_ENTRIES) {
-        const oldest = this.cache.keys().next().value;
+        const oldest = this.cache.keys().next().value as string | undefined;
         if (oldest !== undefined) this.cache.delete(oldest);
       }
       this.cache.set(key, { at: Date.now(), results });

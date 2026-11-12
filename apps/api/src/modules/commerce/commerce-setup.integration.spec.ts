@@ -362,7 +362,8 @@ describe('Flikker Commerce — onboarding de la tienda (integration)', () => {
         city: 'Montevideo',
         lat: STORE.lat,
       });
-      expect(geocodeSearch).toHaveBeenCalledWith('Av Brasil 2800', 'UY');
+      // Sin ubicación todavía: sin sesgo de cercanía.
+      expect(geocodeSearch).toHaveBeenCalledWith('Av Brasil 2800', 'UY', null);
     });
   });
 
