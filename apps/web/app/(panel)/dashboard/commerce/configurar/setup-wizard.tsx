@@ -17,7 +17,7 @@ import {
 } from "./setup-steps";
 import StepIdentity from "./step-identity";
 import StepModes from "./step-modes";
-import StepZones from "./step-zones";
+import StepNeighborhoods from "./step-neighborhoods";
 import StepOperation from "./step-operation";
 import StepPayments from "./step-payments";
 import StepSummary from "./step-summary";
@@ -225,7 +225,7 @@ export default function SetupWizard() {
         </span>
         {step === 1 ? <StepIdentity {...stepProps} /> : null}
         {step === 2 ? <StepModes {...stepProps} /> : null}
-        {step === 3 ? <StepZones {...stepProps} /> : null}
+        {step === 3 ? <StepNeighborhoods {...stepProps} /> : null}
         {step === 4 ? <StepOperation {...stepProps} /> : null}
         {step === 5 ? <StepPayments {...stepProps} /> : null}
         {step === 6 ? <StepSummary {...stepProps} /> : null}
@@ -260,7 +260,7 @@ export default function SetupWizard() {
 const STEP_HEADINGS = [
   "¿Cómo se va a ver tu tienda?",
   "¿Cómo reciben sus pedidos tus clientes?",
-  "¿Hasta dónde hacés delivery?",
+  "¿En qué barrios hacés delivery?",
   "¿Cuándo recibís pedidos?",
   "¿Cómo vas a cobrar?",
   "Revisá tu tienda",

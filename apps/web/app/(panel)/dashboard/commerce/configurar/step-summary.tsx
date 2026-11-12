@@ -65,11 +65,11 @@ export default function StepSummary({ view, goTo, registerFlush }: StepProps) {
     ...(s?.deliveryEnabled
       ? [
           {
-            title: "Zonas y costos",
+            title: "Barrios y costos",
             step: 3,
             rows: activeZones.length
               ? activeZones.map((z) => [z.name, zoneSummary(z, currency)] as [string, string])
-              : ([["Zonas", "Ninguna activa"]] as [string, string][]),
+              : ([["Barrios", "Ninguno elegido"]] as [string, string][]),
           },
         ]
       : []),

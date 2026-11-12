@@ -8,7 +8,7 @@ import { COMMERCE_SETUP_STEPS, type CommerceView } from "../commerce-view";
 export const STEP_TITLES = [
   "Identidad",
   "Entregas",
-  "Zonas de reparto",
+  "Barrios de reparto",
   "Horarios",
   "Pagos",
   "Resumen",

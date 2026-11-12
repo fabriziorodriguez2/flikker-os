@@ -106,11 +106,14 @@ export type Position = [number, number];
 export interface CommerceZone {
   id: string;
   name: string;
-  kind: "RADIUS" | "POLYGON";
+  kind: "RADIUS" | "POLYGON" | "NEIGHBORHOOD";
   centerLat: number | null;
   centerLng: number | null;
   radiusMeters: number | null;
-  geometry: { type: "Polygon"; coordinates: Position[][] };
+  /** Solo zonas del editor anterior; null en un barrio. */
+  geometry: { type: "Polygon"; coordinates: Position[][] } | null;
+  cityId?: string | null;
+  neighborhoodId?: string | null;
   color: string;
   fee: number;
   minOrderAmount: number | null;

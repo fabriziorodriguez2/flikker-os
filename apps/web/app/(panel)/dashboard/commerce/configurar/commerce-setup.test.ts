@@ -1,17 +1,21 @@
-import type { CommerceZone } from "../commerce-view";
 import { canJumpTo, initialStep, nextStep, previousStep } from "./setup-steps";
 import { identityFieldProblem } from "./identity-rules";
 import { copyDayToAll, dayProblem, hoursProblem, hoursSummary } from "./hours";
+import { zoneSummary } from "./zone-geometry";
 import {
-  centroid,
-  circleRing,
-  closeRing,
-  openRing,
-  parseZoneForm,
-  translate,
-  zoneSummary,
-  zoneToForm,
-} from "./zone-geometry";
+  applyCommonToAll,
+  buildItems,
+  clearSelection,
+  EMPTY_CONDITIONS,
+  effective,
+  feeLabel,
+  filterNeighborhoods,
+  selectAll,
+  type SelectionState,
+  setOverride,
+  stateFromSaved,
+  toggle,
+} from "./neighborhood-selection";
 import { paymentSummary, pendingItems } from "./step-summary";
 
 describe("navegación del onboarding de Commerce", () => {
@@ -90,59 +94,98 @@ describe("horarios", () => {
   });
 });
 
-describe("zonas (lado cliente)", () => {
-  const zone: CommerceZone = {
-    id: "z1",
-    name: "Centro",
-    kind: "RADIUS",
-    centerLat: -34.9,
-    centerLng: -56.16,
-    radiusMeters: 1500,
-    geometry: { type: "Polygon", coordinates: [circleRing({ lat: -34.9, lng: -56.16 }, 1500)] },
-    color: "#5C6BC0",
-    fee: 80,
-    minOrderAmount: 400,
-    etaMinMinutes: 20,
-    etaMaxMinutes: 35,
-    freeShippingFrom: 1500,
-    active: true,
-    priority: 0,
-  };
-
-  it("formulario: precarga, valida montos, tiempos y radio", () => {
-    const form = zoneToForm(zone);
-    expect(form).toMatchObject({ name: "Centro", fee: "80", radiusKm: "1.5" });
-    expect(parseZoneForm(form)).toMatchObject({ ok: true, values: { fee: 80, radiusMeters: 1500 } });
-    expect(parseZoneForm({ ...form, fee: "" })).toMatchObject({ ok: false });
-    expect(parseZoneForm({ ...form, fee: "-3" })).toMatchObject({ ok: false });
-    expect(parseZoneForm({ ...form, fee: "10,555" })).toMatchObject({ ok: false });
-    expect(parseZoneForm({ ...form, fee: "99,5" })).toMatchObject({ ok: true, values: { fee: 99.5 } });
-    expect(parseZoneForm({ ...form, etaMinMinutes: "40", etaMaxMinutes: "20" })).toMatchObject({ ok: false });
-    expect(parseZoneForm({ ...form, radiusKm: "40" })).toMatchObject({ ok: false });
-    expect(parseZoneForm({ ...form, name: "  " })).toMatchObject({ ok: false });
+describe("barrios (selección y tarifas)", () => {
+  const names = { a: "Pocitos", b: "Punta Carretas", c: "Cordón", d: "Centro" };
+  const base = (): SelectionState => ({
+    selected: [],
+    common: { ...EMPTY_CONDITIONS, fee: "80", minOrderAmount: "400" },
+    overrides: {},
   });
 
-  it("resumen en palabras del dueño", () => {
-    expect(zoneSummary(zone, "UYU")).toBe(
-      "Envío UYU 80 · mínimo UYU 400 · 20–35 min · gratis desde UYU 1.500",
-    );
-    expect(zoneSummary({ ...zone, fee: 0, minOrderAmount: null, etaMinMinutes: null, freeShippingFrom: null }, "UYU")).toBe(
-      "Envío gratis · ~35 min",
-    );
+  it("tocar selecciona; volver a tocar deselecciona; varios a la vez", () => {
+    let s = toggle(base(), "a");
+    s = toggle(s, "b");
+    expect(s.selected).toEqual(["a", "b"]);
+    s = toggle(s, "a");
+    expect(s.selected).toEqual(["b"]);
   });
 
-  it("anillos, centro y mover la zona entera", () => {
-    const vertices: [number, number][] = [
-      [0, 0],
-      [2, 0],
-      [2, 2],
-      [0, 2],
+  it("seleccionar todos y limpiar", () => {
+    const all = selectAll(toggle(base(), "c"), ["a", "b", "c", "d"]);
+    expect(all.selected).toEqual(["c", "a", "b", "d"]);
+    expect(clearSelection(all).selected).toEqual([]);
+  });
+
+  it("tarifa común para varios y tarifas propias (Pocitos y Punta Carretas $80, Cordón $120, Centro $140)", () => {
+    let s = selectAll(base(), ["a", "b", "c", "d"]);
+    s = setOverride(s, "c", "fee", "120");
+    s = setOverride(s, "d", "fee", "140");
+    const built = buildItems(s, names);
+    expect(built).toEqual({
+      ok: true,
+      items: [
+        { neighborhoodId: "a", fee: 80, minOrderAmount: 400, etaMinMinutes: null, etaMaxMinutes: null, freeShippingFrom: null },
+        { neighborhoodId: "b", fee: 80, minOrderAmount: 400, etaMinMinutes: null, etaMaxMinutes: null, freeShippingFrom: null },
+        { neighborhoodId: "c", fee: 120, minOrderAmount: 400, etaMinMinutes: null, etaMaxMinutes: null, freeShippingFrom: null },
+        { neighborhoodId: "d", fee: 140, minOrderAmount: 400, etaMinMinutes: null, etaMaxMinutes: null, freeShippingFrom: null },
+      ],
+    });
+    // Vaciar la tarifa propia vuelve a la común; "usar la común en todos" borra excepciones.
+    expect(effective(setOverride(s, "c", "fee", ""), "c").fee).toBe("80");
+    expect(applyCommonToAll(s, "fee").overrides).toEqual({});
+  });
+
+  it("deseleccionar saca el barrio del envío", () => {
+    const s = toggle(selectAll(base(), ["a", "b"]), "a");
+    const built = buildItems(s, names);
+    expect(built.ok && built.items.map((i) => i.neighborhoodId)).toEqual(["b"]);
+  });
+
+  it("sin tarifa, con montos inválidos o tiempos al revés no se manda (y dice qué barrio)", () => {
+    const noFee = { ...base(), common: { ...EMPTY_CONDITIONS }, selected: ["a"] };
+    expect(buildItems(noFee, names)).toEqual({ ok: false, error: "Falta la tarifa de envío." });
+    let s = setOverride(selectAll(base(), ["a", "c"]), "c", "fee", "-5");
+    expect(buildItems(s, names)).toMatchObject({ ok: false, error: expect.stringContaining("(Cordón)") });
+    s = setOverride(selectAll(base(), ["a"]), "a", "fee", "10,555");
+    expect(buildItems(s, names)).toMatchObject({ ok: false });
+    s = { ...selectAll(base(), ["a"]), common: { ...base().common, etaMinMinutes: "50", etaMaxMinutes: "20" } };
+    expect(buildItems(s, names)).toMatchObject({ ok: false, error: expect.stringContaining("mínimo") });
+    expect(buildItems(base(), names)).toEqual({ ok: true, items: [] });
+  });
+
+  it("reconstruye común + excepciones desde lo guardado", () => {
+    const saved = [
+      { neighborhoodId: "a", name: "Pocitos", fee: 80, minOrderAmount: 400, etaMinMinutes: 20, etaMaxMinutes: 35, freeShippingFrom: null },
+      { neighborhoodId: "b", name: "Punta Carretas", fee: 80, minOrderAmount: 400, etaMinMinutes: 20, etaMaxMinutes: 35, freeShippingFrom: null },
+      { neighborhoodId: "d", name: "Centro", fee: 140, minOrderAmount: 400, etaMinMinutes: 20, etaMaxMinutes: 35, freeShippingFrom: 2000 },
     ];
-    expect(openRing(closeRing(vertices))).toEqual(vertices);
-    expect(centroid(vertices)).toEqual({ lat: 1, lng: 1 });
-    expect(translate(vertices, 1, -1)[0]).toEqual([1, -1]);
-    const ring = circleRing({ lat: -34.9, lng: -56.16 }, 1000);
-    expect(ring[0]).toEqual(ring[ring.length - 1]);
+    const s = stateFromSaved(saved);
+    expect(s.common).toMatchObject({ fee: "80", minOrderAmount: "400", etaMinMinutes: "20", freeShippingFrom: "" });
+    expect(s.overrides).toEqual({ d: { fee: "140", freeShippingFrom: "2000" } });
+    const built = buildItems(s, names);
+    expect(built.ok && built.items.find((i) => i.neighborhoodId === "d")).toMatchObject({ fee: 140, freeShippingFrom: 2000 });
+  });
+
+  it("búsqueda sin tildes ni mayúsculas", () => {
+    const list = [{ name: "Cordón" }, { name: "Malvín Norte" }, { name: "Centro" }];
+    expect(filterNeighborhoods(list, "cordon")).toEqual([{ name: "Cordón" }]);
+    expect(filterNeighborhoods(list, "MALVIN")).toEqual([{ name: "Malvín Norte" }]);
+    expect(filterNeighborhoods(list, "  ")).toHaveLength(3);
+  });
+
+  it("etiqueta de tarifa en el mapa", () => {
+    expect(feeLabel("UYU", "80")).toBe("UYU 80");
+    expect(feeLabel("UYU", "0")).toBe("envío gratis");
+    expect(feeLabel("UYU", "")).toBe("sin tarifa");
+  });
+
+  it("resumen de un barrio en palabras del dueño", () => {
+    const zone = {
+      id: "z", name: "Pocitos", kind: "NEIGHBORHOOD" as const, centerLat: null, centerLng: null, radiusMeters: null,
+      geometry: null, color: "#9188F5", fee: 80, minOrderAmount: 400, etaMinMinutes: 20, etaMaxMinutes: 35,
+      freeShippingFrom: 1500, active: true, priority: 0,
+    };
+    expect(zoneSummary(zone, "UYU")).toBe("Envío UYU 80 · mínimo UYU 400 · 20–35 min · gratis desde UYU 1.500");
   });
 });
 
