@@ -31,6 +31,7 @@ import {
   GeocodeQueryDto,
   ReorderZonesDto,
   SaveNeighborhoodZonesDto,
+  SetDeliveryCityDto,
   SubdomainQueryDto,
   UpdateDeliveryModesDto,
   UpdateOperationDto,
@@ -126,6 +127,17 @@ export class CommerceSetupController {
     return this.setup.neighborhoods(req.currentBusinessId!);
   }
 
+  @Put('delivery-city')
+  deliveryCity(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: SetDeliveryCityDto,
+  ) {
+    return this.setup.setDeliveryCity(
+      req.currentBusinessId!,
+      dto.cityId ?? null,
+    );
+  }
+
   @Put('neighborhood-zones')
   saveNeighborhoods(
     @Req() req: AuthenticatedRequest,
@@ -193,16 +205,22 @@ export class CommerceSetupController {
 
     const store = await this.prisma.commerceStore.findUnique({
       where: { businessId },
-      select: { country: true },
+      select: { country: true, latitude: true, longitude: true },
     });
     const business = await this.prisma.business.findUnique({
       where: { id: businessId },
       select: { country: true },
     });
     const country = store?.country ?? business?.country ?? null;
+    // Sesgo de cercanía al local: "Brasil 2800" encuentra la de su ciudad.
+    const near =
+      store?.latitude != null && store?.longitude != null
+        ? { lat: store.latitude, lng: store.longitude }
+        : null;
     return this.geocoding.search(
       query.q,
       country && /^[A-Z]{2}$/.test(country) ? country : null,
+      near,
     );
   }
 }

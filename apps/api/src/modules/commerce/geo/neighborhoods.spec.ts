@@ -4,7 +4,8 @@ import { pointInMultiPolygon, type PolygonRings } from './geometry';
 import {
   cityBounds,
   displayCollection,
-  findCityForPoint,
+  availableCities,
+  cityContaining,
   getCity,
   listNeighborhoods,
   neighborhoodAt,
@@ -47,12 +48,16 @@ describe('barrios de Montevideo (límites oficiales)', () => {
     expect(neighborhoodAt(MVD, { lat: -34.6037, lng: -58.3816 })).toBeNull();
   });
 
-  it('ciudad del local: la propia o la cercana; lejos, ninguna (no se inventan límites)', () => {
-    expect(findCityForPoint({ lat: -34.9105, lng: -56.1505 })?.id).toBe(MVD);
-    // Ciudad de la Costa: reparte en Carrasco, ve el mapa de Montevideo.
-    expect(findCityForPoint({ lat: -34.82, lng: -55.95 })?.id).toBe(MVD);
-    expect(findCityForPoint({ lat: -34.6037, lng: -58.3816 })).toBeNull();
-    expect(findCityForPoint({ lat: -34.9, lng: -54.95 })).toBeNull(); // Punta del Este
+  it('ciudad del local: solo la que lo contiene; por cercanía, ninguna', () => {
+    expect(cityContaining({ lat: -34.9105, lng: -56.1505 })?.id).toBe(MVD);
+    // Ciudad de la Costa y Las Piedras están cerca, pero no son Montevideo:
+    // si quieren repartir ahí, eligen la ciudad a mano.
+    expect(cityContaining({ lat: -34.82, lng: -55.95 })).toBeNull();
+    expect(cityContaining({ lat: -34.7268, lng: -56.2196 })).toBeNull();
+    expect(cityContaining({ lat: -34.6037, lng: -58.3816 })).toBeNull();
+    expect(availableCities()).toEqual([
+      { id: MVD, name: 'Montevideo', country: 'UY', region: 'Montevideo' },
+    ]);
   });
 
   it('los barrios no se pisan: ningún punto interior cae en dos', () => {

@@ -185,3 +185,8 @@ export class SaveNeighborhoodZonesDto {
   @Type(() => NeighborhoodZoneItemDto)
   items!: NeighborhoodZoneItemDto[];
 }
+
+/** Ciudad donde entrega. null = otra ciudad, todavía sin barrios cargados. */
+export class SetDeliveryCityDto {
+  @IsOptional() @IsString() @MaxLength(40) cityId!: string | null;
+}

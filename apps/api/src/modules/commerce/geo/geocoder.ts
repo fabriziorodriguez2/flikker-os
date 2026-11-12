@@ -4,20 +4,22 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
  * Geocodificación (texto → coordenadas) detrás de una interfaz propia, para
  * que Commerce no quede atado a un proveedor. Se elige por entorno:
  *
+ *   COMMERCE_GEOCODER=geoapify   Geoapify (datos OpenStreetMap). Plan gratuito:
+ *                                3.000 búsquedas/día, 5/s, uso comercial
+ *                                permitido, atribución obligatoria
+ *                                ("Powered by Geoapify" + OpenStreetMap).
+ *                                Clave en GEOAPIFY_API_KEY.
  *   COMMERCE_GEOCODER=google     Google Places (Text Search). Reusa
  *                                GOOGLE_PLACES_API_KEY. Pago por búsqueda.
- *   COMMERCE_GEOCODER=nominatim  OpenStreetMap Nominatim público. Gratis, pero
- *                                su política exige ≤ 1 búsqueda/s, sin
- *                                autocompletar y con atribución: sirve para
- *                                desarrollo y volúmenes chicos, no para
- *                                producción con tráfico.
+ *   COMMERCE_GEOCODER=nominatim  Nominatim público. ≤ 1 búsqueda/s, sin
+ *                                autocompletar: solo desarrollo.
  *   COMMERCE_GEOCODER=none       Sin búsqueda: el dueño ubica el pin a mano.
  *
- * Sin variable: Google si hay clave; si no, Nominatim fuera de producción;
- * en producción, ninguno (nunca un proveedor gratuito por accidente).
+ * Sin variable: Geoapify si hay clave; si no, Google si hay clave; si no,
+ * Nominatim fuera de producción; en producción, ninguno.
  *
- * La búsqueda corre siempre en el backend: la clave nunca llega al browser y
- * lo que vuelve es solo una sugerencia; el punto final lo confirma el dueño.
+ * Corre siempre en el backend: la clave nunca llega al browser y el
+ * resultado es solo una sugerencia (el pin se ajusta a mano).
  */
 
 export interface GeocodeResult {
@@ -28,12 +30,28 @@ export interface GeocodeResult {
   city: string | null;
   region: string | null;
   country: string | null;
+  /** 0-1 si el proveedor lo informa (Geoapify). */
+  confidence?: number | null;
 }
 
+export type GeocoderName = 'geoapify' | 'google' | 'nominatim' | 'none';
+
 export interface GeocoderProvider {
-  readonly name: 'google' | 'nominatim' | 'none';
-  search(query: string, countryCode: string | null): Promise<GeocodeResult[]>;
+  readonly name: GeocoderName;
+  search(
+    query: string,
+    countryCode: string | null,
+    near?: { lat: number; lng: number } | null,
+  ): Promise<GeocodeResult[]>;
 }
+
+/** Lo que hay que mostrar junto a los resultados de cada proveedor. */
+export const GEOCODER_ATTRIBUTION: Record<GeocoderName, string | null> = {
+  geoapify: 'Powered by Geoapify · © OpenStreetMap contributors',
+  google: 'Resultados de Google',
+  nominatim: '© OpenStreetMap contributors',
+  none: null,
+};
 
 const TIMEOUT_MS = 6_000;
 const MAX_RESULTS = 5;
@@ -47,6 +65,100 @@ async function fetchJson(url: string, init: RequestInit): Promise<unknown> {
     return (await response.json()) as unknown;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** Cola que respeta un intervalo mínimo entre llamadas, en todo el proceso. */
+function throttler(minIntervalMs: number) {
+  let queue: Promise<unknown> = Promise.resolve();
+  let lastCallAt = 0;
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const run = queue.then(async () => {
+      const wait = lastCallAt + minIntervalMs - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      lastCallAt = Date.now();
+      return task();
+    });
+    queue = run.catch(() => undefined);
+    return run;
+  };
+}
+
+interface GeoapifyResult {
+  lat?: number;
+  lon?: number;
+  formatted?: string;
+  street?: string;
+  housenumber?: string;
+  city?: string;
+  suburb?: string;
+  state?: string;
+  country_code?: string;
+  rank?: { confidence?: number };
+}
+
+export class GeoapifyGeocoder implements GeocoderProvider {
+  readonly name = 'geoapify' as const;
+  /** El plan gratuito admite 5/s: quedamos debajo. */
+  private readonly throttle = throttler(220);
+  constructor(private readonly apiKey: string) {}
+
+  /** Arma la URL (sin la clave en logs: se agrega acá y no se registra). */
+  static buildParams(
+    query: string,
+    countryCode: string | null,
+    near?: { lat: number; lng: number } | null,
+  ): URLSearchParams {
+    const params = new URLSearchParams({
+      text: query,
+      format: 'json',
+      lang: 'es',
+      limit: String(MAX_RESULTS),
+    });
+    if (countryCode)
+      params.set('filter', `countrycode:${countryCode.toLowerCase()}`);
+    if (near) params.set('bias', `proximity:${near.lng},${near.lat}`);
+    return params;
+  }
+
+  static mapResults(body: unknown): GeocodeResult[] {
+    const results =
+      (body as { results?: GeoapifyResult[] } | null)?.results ?? [];
+    return results.flatMap((r) => {
+      if (typeof r.lat !== 'number' || typeof r.lon !== 'number') return [];
+      return [
+        {
+          label: r.formatted ?? `${r.lat}, ${r.lon}`,
+          lat: r.lat,
+          lng: r.lon,
+          addressLine: r.street
+            ? [r.street, r.housenumber].filter(Boolean).join(' ')
+            : null,
+          city: r.city ?? null,
+          region: r.state ?? null,
+          country: r.country_code ? r.country_code.toUpperCase() : null,
+          confidence:
+            typeof r.rank?.confidence === 'number' ? r.rank.confidence : null,
+        },
+      ];
+    });
+  }
+
+  search(
+    query: string,
+    countryCode: string | null,
+    near?: { lat: number; lng: number } | null,
+  ) {
+    const params = GeoapifyGeocoder.buildParams(query, countryCode, near);
+    params.set('apiKey', this.apiKey);
+    return this.throttle(async () =>
+      GeoapifyGeocoder.mapResults(
+        await fetchJson(
+          `https://api.geoapify.com/v1/geocode/search?${params.toString()}`,
+          { headers: { Accept: 'application/json' } },
+        ),
+      ),
+    );
   }
 }
 
@@ -113,20 +225,8 @@ export class GooglePlacesGeocoder implements GeocoderProvider {
 
 export class NominatimGeocoder implements GeocoderProvider {
   readonly name = 'nominatim' as const;
-  private queue: Promise<unknown> = Promise.resolve();
-  private lastCallAt = 0;
-
-  /** Una búsqueda por segundo como máximo, en todo el proceso. */
-  private throttle<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(async () => {
-      const wait = this.lastCallAt + 1_100 - Date.now();
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-      this.lastCallAt = Date.now();
-      return task();
-    });
-    this.queue = run.catch(() => undefined);
-    return run;
-  }
+  /** Política de Nominatim: una búsqueda por segundo como máximo. */
+  private readonly throttle = throttler(1_100);
 
   search(query: string, countryCode: string | null) {
     const params = new URLSearchParams({
@@ -181,12 +281,18 @@ export class NoGeocoder implements GeocoderProvider {
 
 export function createGeocoder(env: NodeJS.ProcessEnv): GeocoderProvider {
   const choice = env.COMMERCE_GEOCODER?.trim().toLowerCase();
-  const key = env.GOOGLE_PLACES_API_KEY?.trim();
+  const geoapifyKey = env.GEOAPIFY_API_KEY?.trim();
+  const googleKey = env.GOOGLE_PLACES_API_KEY?.trim();
   if (choice === 'none') return new NoGeocoder();
   if (choice === 'nominatim') return new NominatimGeocoder();
-  if (choice === 'google')
-    return key ? new GooglePlacesGeocoder(key) : new NoGeocoder();
-  if (key) return new GooglePlacesGeocoder(key);
+  if (choice === 'geoapify') {
+    return geoapifyKey ? new GeoapifyGeocoder(geoapifyKey) : new NoGeocoder();
+  }
+  if (choice === 'google') {
+    return googleKey ? new GooglePlacesGeocoder(googleKey) : new NoGeocoder();
+  }
+  if (geoapifyKey) return new GeoapifyGeocoder(geoapifyKey);
+  if (googleKey) return new GooglePlacesGeocoder(googleKey);
   return env.NODE_ENV === 'production'
     ? new NoGeocoder()
     : new NominatimGeocoder();
@@ -194,30 +300,120 @@ export function createGeocoder(env: NodeJS.ProcessEnv): GeocoderProvider {
 
 export const GEOCODER = Symbol('COMMERCE_GEOCODER');
 
-/** Envoltorio inyectable: limpia la consulta y nunca propaga un error de red. */
+/** Defaults de los límites globales (por proceso). */
+const DEFAULT_DAILY_LIMIT: Record<GeocoderName, number> = {
+  // Debajo de las 3.000 del plan gratuito, con margen para otros usos.
+  geoapify: 2_500,
+  google: 1_000,
+  nominatim: 2_000,
+  none: 0,
+};
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_MAX_ENTRIES = 1_000;
+
+interface CacheEntry {
+  at: number;
+  results: GeocodeResult[];
+}
+
+/**
+ * Envoltorio inyectable, igual para todos los proveedores:
+ *  - limpia la consulta;
+ *  - caché en memoria de 24 h para la misma búsqueda (mismo texto, país y
+ *    zona): repetir una dirección no gasta otra búsqueda;
+ *  - tope global diario (COMMERCE_GEOCODER_DAILY_LIMIT, por proceso): al
+ *    llegar, se responde "no disponible" y el dueño ubica el pin a mano;
+ *  - nunca propaga un error de red.
+ */
 @Injectable()
 export class GeocodingService {
   private readonly logger = new Logger(GeocodingService.name);
-  constructor(@Inject(GEOCODER) private readonly provider: GeocoderProvider) {}
+  private readonly cache = new Map<string, CacheEntry>();
+  private day = '';
+  private usedToday = 0;
+  private readonly dailyLimit: number;
+
+  constructor(@Inject(GEOCODER) private readonly provider: GeocoderProvider) {
+    const fromEnv = Number(process.env.COMMERCE_GEOCODER_DAILY_LIMIT);
+    this.dailyLimit =
+      Number.isInteger(fromEnv) && fromEnv >= 0
+        ? fromEnv
+        : DEFAULT_DAILY_LIMIT[provider.name];
+  }
 
   get providerName() {
     return this.provider.name;
   }
 
-  async search(rawQuery: string, countryCode: string | null) {
+  /** Para monitoreo y tests: cuántas búsquedas reales se hicieron hoy. */
+  usage() {
+    this.rollDay();
+    return {
+      provider: this.provider.name,
+      usedToday: this.usedToday,
+      dailyLimit: this.dailyLimit,
+    };
+  }
+
+  private rollDay() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (today !== this.day) {
+      this.day = today;
+      this.usedToday = 0;
+    }
+  }
+
+  async search(
+    rawQuery: string,
+    countryCode: string | null,
+    near?: { lat: number; lng: number } | null,
+  ) {
+    const provider = this.provider.name;
+    const attribution = GEOCODER_ATTRIBUTION[provider];
     const query = rawQuery.trim().replace(/\s+/g, ' ').slice(0, 200);
-    if (query.length < 3) return { provider: this.provider.name, results: [] };
-    try {
-      const results = await this.provider.search(query, countryCode);
+    if (query.length < 3) return { provider, attribution, results: [] };
+
+    // Zona aproximada (~1 km) en la clave: el sesgo de cercanía cambia el
+    // orden de los resultados, pero no hace falta una entrada por metro.
+    const nearKey = near
+      ? `${near.lat.toFixed(2)},${near.lng.toFixed(2)}`
+      : '-';
+    const key = `${provider}|${countryCode ?? '-'}|${nearKey}|${query.toLocaleLowerCase('es')}`;
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+      return { provider, attribution, results: hit.results, cached: true };
+    }
+
+    this.rollDay();
+    if (provider !== 'none' && this.usedToday >= this.dailyLimit) {
+      this.logger.warn(
+        `Tope diario de geocodificación alcanzado (${provider}: ${this.dailyLimit}).`,
+      );
       return {
-        provider: this.provider.name,
-        results: results.slice(0, MAX_RESULTS),
+        provider,
+        attribution,
+        results: [],
+        unavailable: true,
+        limitReached: true,
       };
+    }
+    if (provider !== 'none') this.usedToday++;
+
+    try {
+      const results = (
+        await this.provider.search(query, countryCode, near)
+      ).slice(0, MAX_RESULTS);
+      if (this.cache.size >= CACHE_MAX_ENTRIES) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest !== undefined) this.cache.delete(oldest);
+      }
+      this.cache.set(key, { at: Date.now(), results });
+      return { provider, attribution, results };
     } catch (error) {
       this.logger.warn(
-        `Geocodificación falló (${this.provider.name}): ${error instanceof Error ? error.message : String(error)}`,
+        `Geocodificación falló (${provider}): ${error instanceof Error ? error.message : String(error)}`,
       );
-      return { provider: this.provider.name, results: [], unavailable: true };
+      return { provider, attribution, results: [], unavailable: true };
     }
   }
 }

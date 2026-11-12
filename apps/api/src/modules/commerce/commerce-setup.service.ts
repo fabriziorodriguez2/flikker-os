@@ -47,11 +47,19 @@ import { COMMERCE_SETUP_STEPS } from './commerce-status';
 import {
   cityBounds,
   displayCollection,
-  findCityForPoint,
+  availableCities,
+  cityContaining,
   getCity,
   neighborhoodAt,
   neighborhoodById,
 } from './geo/neighborhoods';
+import { legacyCoverage, type LegacyConversionItem } from './legacy-conversion';
+
+/**
+ * `deliveryCityId` reservado: el dueño eligió "otra ciudad" (sin barrios
+ * cargados). Distinto de null, que es "todavía no eligió".
+ */
+export const OTHER_CITY = 'other';
 
 /** Violeta Flikker: color de los barrios elegidos. */
 const NEIGHBORHOOD_COLOR = '#9188F5';
@@ -349,9 +357,10 @@ export class CommerceSetupService {
   // ── Barrios (paso 3) ──────────────────────────────────────────────────
 
   /**
-   * Mapa de barrios para el local: la ciudad de la selección guardada o, si
-   * no hay, la que corresponde al pin. Sin datos para esa zona no se inventa
-   * nada: `city: null` con el motivo.
+   * Mapa de barrios del paso 3. La ciudad es la que eligió el dueño
+   * (`deliveryCityId`); si todavía no eligió, se propone la que CONTIENE su
+   * local. Nunca se muestra otra ciudad por cercanía: un local de otra ciudad
+   * la elige a mano. Sin ciudad (o sin datos), `city: null` con el motivo.
    */
   async neighborhoods(businessId: string) {
     const store = await this.prisma.commerceStore.findUnique({
@@ -368,26 +377,34 @@ export class CommerceSetupService {
     const legacy = zones.filter(
       (z) => z.kind !== CommerceZoneKind.NEIGHBORHOOD && z.active,
     );
-    const savedCityId = selected[0]?.cityId ?? null;
-    const city = savedCityId
-      ? getCity(savedCityId)
-      : point
-        ? findCityForPoint(point)
-        : null;
+    const detected = point ? cityContaining(point) : null;
+    const otherCity = store?.deliveryCityId === OTHER_CITY;
+    const chosenId = otherCity
+      ? null
+      : (store?.deliveryCityId ?? selected[0]?.cityId ?? detected?.id ?? null);
+    const city = chosenId ? getCity(chosenId) : null;
+    const base = {
+      availableCities: availableCities(),
+      detectedCityId: detected?.id ?? null,
+      deliveryCityId: otherCity ? null : (store?.deliveryCityId ?? null),
+      otherCity,
+      store: point,
+      legacyZones: legacy.map(zoneView),
+    };
     if (!city) {
       return {
+        ...base,
         city: null,
-        reason: point
+        reason: otherCity
           ? ('NO_DATA_FOR_CITY' as const)
-          : ('NO_LOCATION' as const),
-        store: point,
+          : ('CHOOSE_CITY' as const),
         storeNeighborhoodId: null,
         neighborhoods: null,
         selection: [],
-        legacyZones: legacy.map(zoneView),
       };
     }
     return {
+      ...base,
       city: {
         id: city.id,
         name: city.name,
@@ -395,14 +412,52 @@ export class CommerceSetupService {
         bounds: cityBounds(city.id),
       },
       reason: null,
-      store: point,
       storeNeighborhoodId: point
         ? (neighborhoodAt(city.id, point)?.id ?? null)
         : null,
       neighborhoods: displayCollection(city.id),
       selection: selected.map(selectionView),
-      legacyZones: legacy.map(zoneView),
     };
+  }
+
+  /**
+   * El dueño elige en qué ciudad entrega (puede no ser la de su local).
+   * `null` = "otra ciudad": todavía no hay barrios cargados ahí. Cambiar de
+   * ciudad archiva los barrios elegidos en la anterior (no se borran).
+   */
+  async setDeliveryCity(businessId: string, cityId: string | null) {
+    const store = await this.requireEditable(businessId);
+    if (cityId !== null && !getCity(cityId)) {
+      throw new BadRequestException('Esa ciudad no tiene barrios disponibles.');
+    }
+    const zones = await this.zonesOf(store.id);
+    const elsewhere = zones.filter(
+      (z) => z.kind === CommerceZoneKind.NEIGHBORHOOD && z.cityId !== cityId,
+    );
+    const remaining = zones.filter(
+      (z) => z.active && !elsewhere.some((e) => e.id === z.id),
+    ).length;
+    if (
+      elsewhere.length > 0 &&
+      remaining === 0 &&
+      EDITABLE_AFTER_SETUP.includes(store.status) &&
+      store.deliveryEnabled
+    ) {
+      throw new BadRequestException(
+        'Tu tienda tiene delivery en otra ciudad. Desactivá el delivery primero o elegí barrios en la nueva ciudad después de cambiarla.',
+      );
+    }
+    await this.prisma.$transaction([
+      this.prisma.commerceDeliveryZone.updateMany({
+        where: { id: { in: elsewhere.map((z) => z.id) } },
+        data: { archivedAt: new Date(), active: false },
+      }),
+      this.prisma.commerceStore.update({
+        where: { id: store.id },
+        data: { deliveryCityId: cityId ?? OTHER_CITY },
+      }),
+    ]);
+    return { deliveryCityId: cityId, archivedNeighborhoods: elsewhere.length };
   }
 
   /**
@@ -420,18 +475,16 @@ export class CommerceSetupService {
     if (!city) {
       throw new BadRequestException('Esa ciudad no tiene barrios disponibles.');
     }
-    if (store.latitude === null || store.longitude === null) {
+    // La ciudad tiene que ser la elegida; si todavía no eligió, sirve la que
+    // contiene su local (y queda guardada como elegida).
+    const detected =
+      store.latitude !== null && store.longitude !== null
+        ? cityContaining({ lat: store.latitude, lng: store.longitude })
+        : null;
+    const expected = store.deliveryCityId ?? detected?.id ?? null;
+    if (expected !== city.id) {
       throw new BadRequestException(
-        'Ubicá tu local en el mapa antes de elegir barrios.',
-      );
-    }
-    const near = findCityForPoint({
-      lat: store.latitude,
-      lng: store.longitude,
-    });
-    if (!near || near.id !== city.id) {
-      throw new BadRequestException(
-        'Esos barrios no corresponden a la ubicación de tu local.',
+        'Elegí primero la ciudad donde entregás: esos barrios no son de esa ciudad.',
       );
     }
     const seen = new Set<string>();
@@ -524,6 +577,14 @@ export class CommerceSetupService {
         }),
       );
     }
+    if (store.deliveryCityId !== city.id) {
+      ops.push(
+        this.prisma.commerceStore.update({
+          where: { id: store.id },
+          data: { deliveryCityId: city.id },
+        }),
+      );
+    }
     await this.prisma.$transaction(ops);
 
     const after = await this.zonesOf(store.id);
@@ -538,47 +599,35 @@ export class CommerceSetupService {
   }
 
   /**
-   * Compatibilidad: qué barrios cubrían las zonas del editor anterior, con
-   * la tarifa de la zona que ganaba ahí. Es una propuesta: no guarda nada.
+   * Vista previa de la conversión de zonas viejas (radio/polígono) a barrios.
+   * Para cada barrio que alguna zona toca, qué porcentaje del barrio cubría
+   * y con qué tarifa. Se recomiendan solo los cubiertos en su mayoría
+   * (≥ 50 %): un barrio apenas rozado no se habilita solo. No guarda nada; el
+   * dueño confirma cuáles.
    */
   async legacySuggestion(businessId: string) {
     const store = await this.prisma.commerceStore.findUnique({
       where: { businessId },
     });
-    if (!store || store.latitude === null || store.longitude === null) {
-      return { cityId: null, items: [] };
-    }
-    const city = findCityForPoint({
-      lat: store.latitude,
-      lng: store.longitude,
-    });
-    const display = city ? displayCollection(city.id) : null;
-    if (!city || !display) return { cityId: null, items: [] };
-    const legacy = (await this.zonesOf(store.id)).filter(
-      (z) => z.kind !== CommerceZoneKind.NEIGHBORHOOD && z.active && z.geometry,
-    );
-    const items = display.features.flatMap((feature) => {
-      const winner = legacy.find((zone) =>
-        feature.geometry.coordinates.some((rings) =>
-          ringsOverlap(rings[0], ringOf(zone)),
-        ),
-      );
-      return winner
-        ? [
-            {
-              neighborhoodId: feature.properties.id,
-              name: feature.properties.name,
-              fee: Number(winner.fee),
-              minOrderAmount: num(winner.minOrderAmount),
-              etaMinMinutes: winner.etaMinMinutes,
-              etaMaxMinutes: winner.etaMaxMinutes,
-              freeShippingFrom: num(winner.freeShippingFrom),
-              fromZone: winner.name,
-            },
-          ]
-        : [];
-    });
-    return { cityId: city.id, items };
+    const none = { cityId: null, items: [] as LegacyConversionItem[] };
+    if (!store) return none;
+    const point =
+      store.latitude !== null && store.longitude !== null
+        ? { lat: store.latitude, lng: store.longitude }
+        : null;
+    const cityId =
+      store.deliveryCityId ??
+      (point ? cityContaining(point)?.id : null) ??
+      null;
+    if (!cityId) return none;
+    const legacy = (await this.zonesOf(store.id))
+      .filter(
+        (z) =>
+          z.kind !== CommerceZoneKind.NEIGHBORHOOD && z.active && z.geometry,
+      )
+      .map((z) => ({ ...z, ring: ringOf(z) }));
+    if (legacy.length === 0) return { cityId, items: [] };
+    return { cityId, items: legacyCoverage(cityId, legacy) };
   }
 
   async updateZone(businessId: string, zoneId: string, dto: UpdateZoneDto) {
@@ -664,10 +713,6 @@ export class CommerceSetupService {
     return this.listZones(businessId);
   }
 
-  /**
-   * ¿Esta ubicación tiene reparto, y con qué tarifa? La función que va a
-   * usar el checkout (C2+); acá sirve para que el dueño pruebe sus zonas.
-   */
   /**
    * ¿Llega el delivery a esta ubicación, con qué tarifa y condiciones? Es lo
    * que va a usar el checkout: 1) en qué barrio cae (límites completos),

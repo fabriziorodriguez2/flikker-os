@@ -57,12 +57,14 @@ interface LoadedCity {
   bbox: BBox;
 }
 
+/**
+ * Registro de ciudades con barrios cargados. Sumar una ciudad = generar sus
+ * dos archivos con el script y agregar una línea acá: el resto del sistema
+ * (selección, cobertura, checkout) no cambia.
+ */
 const CITY_FILES: Record<string, string> = {
   'uy-montevideo': 'uy-montevideo',
 };
-
-/** Hasta qué distancia de la ciudad (≈ 15 km) se ofrece su mapa al local. */
-const CITY_MARGIN_DEG = 0.14;
 
 const cache = new Map<string, LoadedCity>();
 const displayCache = new Map<string, LoadedCity>();
@@ -105,18 +107,25 @@ export function cityBounds(cityId: string): BBox | null {
   return load(cityId, false)?.bbox ?? null;
 }
 
+/** Ciudades con barrios cargados, para que el dueño elija dónde entrega. */
+export function availableCities() {
+  return cityIds()
+    .map((id) => getCity(id))
+    .filter((c): c is CityMeta => c !== null)
+    .map(({ id, name, country, region }) => ({ id, name, country, region }));
+}
+
 /**
- * La ciudad cuyos barrios se ofrecen al local: la que lo contiene o la que
- * tiene cerca (un local en Ciudad de la Costa puede repartir en Carrasco).
- * Sin datos para esa zona → null: no se inventan límites.
+ * La ciudad que CONTIENE el punto (cae dentro de uno de sus barrios). Solo
+ * sirve para proponerla: un local de otra ciudad no ve barrios ajenos por
+ * cercanía; si quiere repartir ahí, la elige a mano.
  */
-export function findCityForPoint(point: {
+export function cityContaining(point: {
   lat: number;
   lng: number;
 }): CityMeta | null {
   for (const id of cityIds()) {
-    const city = load(id, false);
-    if (city && inBBox(point, city.bbox, CITY_MARGIN_DEG)) return city.city;
+    if (neighborhoodAt(id, point)) return getCity(id);
   }
   return null;
 }
@@ -163,4 +172,9 @@ export function displayCollection(cityId: string) {
       geometry: { type: 'MultiPolygon' as const, coordinates: n.polygons },
     })),
   };
+}
+
+/** Barrios con su geometría simplificada (estimaciones rápidas, no cobertura). */
+export function displayNeighborhoods(cityId: string): Neighborhood[] {
+  return load(cityId, true)?.neighborhoods ?? [];
 }

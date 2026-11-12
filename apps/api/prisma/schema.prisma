@@ -4318,6 +4318,11 @@ model CommerceStore {
   subdomain              String?         @unique
 
   // Paso 2 — modalidades.
+  /// Ciudad (del catálogo de barrios) donde el comercio entrega, elegida a
+  /// mano. Puede no ser la del local (un local en Canelones que reparte en
+  /// Montevideo). Null = todavía no eligió; "other" = eligió otra ciudad,
+  /// que todavía no tiene barrios cargados.
+  deliveryCityId         String?         @map("delivery_city_id")
   pickupEnabled          Boolean         @default(false) @map("pickup_enabled")
   deliveryEnabled        Boolean         @default(false) @map("delivery_enabled")
 
