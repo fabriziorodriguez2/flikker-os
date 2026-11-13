@@ -156,6 +156,16 @@ export class LocalObjectStorage implements ObjectStorage {
     );
   }
 
+  signedReadUrls(
+    bucket: string,
+    paths: string[],
+    expiresInSeconds: number,
+  ): Promise<string[]> {
+    return Promise.all(
+      paths.map((p) => this.signedReadUrl(bucket, p, expiresInSeconds)),
+    );
+  }
+
   publicUrl(bucket: string, path: string): string {
     assertSafePath(path);
     return `${this.apiBaseUrl}/commerce/storage/local/public/${path}`;

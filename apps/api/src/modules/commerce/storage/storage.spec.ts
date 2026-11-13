@@ -198,6 +198,50 @@ describe('Supabase Storage (API REST, sin red real)', () => {
     expect(make(impl).signedUploadValiditySeconds).toBe(7200);
   });
 
+  it('firma en lote (un pedido por listado) y respeta el orden pedido', async () => {
+    const { calls, impl } = fakeFetch(
+      () =>
+        new Response(
+          JSON.stringify([
+            {
+              path: 'media/b/s/2/thumb.webp',
+              signedURL: '/object/sign/x/2?token=b',
+            },
+            {
+              path: 'media/b/s/1/thumb.webp',
+              signedURL: '/object/sign/x/1?token=a',
+            },
+          ]),
+          { status: 200 },
+        ),
+    );
+    const storage = make(impl);
+    const urls = await storage.signedReadUrls(
+      'commerce-private',
+      ['media/b/s/1/thumb.webp', 'media/b/s/2/thumb.webp'],
+      300,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(
+      'https://dev.supabase.co/storage/v1/object/sign/commerce-private',
+    );
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      expiresIn: 300,
+      paths: ['media/b/s/1/thumb.webp', 'media/b/s/2/thumb.webp'],
+    });
+    expect(urls).toEqual([
+      'https://dev.supabase.co/storage/v1/object/sign/x/1?token=a',
+      'https://dev.supabase.co/storage/v1/object/sign/x/2?token=b',
+    ]);
+    expect(await storage.signedReadUrls('commerce-private', [], 300)).toEqual(
+      [],
+    );
+    expect(calls).toHaveLength(1);
+    await expect(
+      storage.signedReadUrls('commerce-private', ['../x'], 300),
+    ).rejects.toThrow();
+  });
+
   it('pide la URL firmada de subida con la clave solo en el backend', async () => {
     const { calls, impl } = fakeFetch(
       () =>

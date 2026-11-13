@@ -345,6 +345,164 @@ export class CommerceMediaService {
     return Promise.all(items.map((m) => this.view(m)));
   }
 
+  /**
+   * Miniatura de la foto principal (posición 0) de cada dueño, para
+   * listados. Una sola firma en lote, no una por producto.
+   */
+  async primaryThumbnails(
+    businessId: string,
+    ownerType: CommerceMediaOwnerType,
+    ownerIds: string[],
+  ): Promise<Map<string, { mediaId: string; url: string }>> {
+    const result = new Map<string, { mediaId: string; url: string }>();
+    if (ownerIds.length === 0) return result;
+    const media = await this.prisma.commerceMedia.findMany({
+      where: {
+        businessId,
+        ownerType,
+        ownerId: { in: ownerIds },
+        archivedAt: null,
+        status: CommerceMediaStatus.READY,
+      },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, ownerId: true, renditions: true },
+    });
+    const first = new Map<string, (typeof media)[number]>();
+    for (const m of media)
+      if (m.ownerId && !first.has(m.ownerId)) first.set(m.ownerId, m);
+    const entries = [...first.entries()].flatMap(([ownerId, m]) => {
+      const thumb = ((m.renditions ?? {}) as Renditions).thumb;
+      return thumb ? [{ ownerId, mediaId: m.id, path: thumb.path }] : [];
+    });
+    if (entries.length === 0) return result;
+    const urls = await this.storageCall(() =>
+      this.storage.signedReadUrls(
+        this.storage.privateBucket,
+        entries.map((e) => e.path),
+        this.limits.signedReadTtlSeconds,
+      ),
+    );
+    entries.forEach((e, i) =>
+      result.set(e.ownerId, { mediaId: e.mediaId, url: urls[i] }),
+    );
+    return result;
+  }
+
+  /** "Foto principal" = la primera. Mueve esa foto al frente. */
+  async setPrimary(
+    businessId: string,
+    ownerType: CommerceMediaOwnerType,
+    ownerId: string,
+    mediaId: string,
+  ) {
+    const current = await this.prisma.commerceMedia.findMany({
+      where: { businessId, ownerType, ownerId, archivedAt: null },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true },
+    });
+    if (!current.some((m) => m.id === mediaId)) {
+      throw new NotFoundException('Foto no encontrada');
+    }
+    return this.reorder(businessId, ownerType, ownerId, [
+      mediaId,
+      ...current.map((m) => m.id).filter((id) => id !== mediaId),
+    ]);
+  }
+
+  /**
+   * Copia las fotos listas de un dueño a otro (duplicar producto). Archivos
+   * nuevos en rutas nuevas: borrar o reemplazar una no afecta a la otra.
+   * Devuelve cuántas se copiaron; un error del proveedor corta la copia y
+   * se informa (lo copiado hasta ahí queda bien asociado).
+   */
+  async copyAll(
+    businessId: string,
+    from: { type: CommerceMediaOwnerType; id: string },
+    to: { type: CommerceMediaOwnerType; id: string },
+  ): Promise<{ copied: number; failed: boolean }> {
+    const source = await this.prisma.commerceMedia.findMany({
+      where: {
+        businessId,
+        ownerType: from.type,
+        ownerId: from.id,
+        archivedAt: null,
+        status: CommerceMediaStatus.READY,
+      },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+    });
+    let copied = 0;
+    for (const m of source) {
+      const id = randomUUID();
+      const renditions: Renditions = {};
+      try {
+        for (const [key, r] of orderedRenditions(
+          (m.renditions ?? {}) as Renditions,
+        )) {
+          const target = mediaPaths.rendition(m.businessId, m.storeId, id, key);
+          await this.storage.copy(
+            this.storage.privateBucket,
+            r.path,
+            this.storage.privateBucket,
+            target,
+            {
+              contentType: 'image/webp',
+              cacheSeconds: this.limits.signedReadTtlSeconds,
+            },
+          );
+          renditions[key] = { ...r, path: target };
+        }
+      } catch (error) {
+        if (error instanceof StorageError) {
+          const partial = Object.values(renditions)
+            .filter((r): r is StoredRendition => Boolean(r))
+            .map((r) => r.path);
+          await this.safeRemove(this.storage.privateBucket, partial);
+          return { copied, failed: true };
+        }
+        throw error;
+      }
+      await this.prisma.commerceMedia.create({
+        data: {
+          id,
+          businessId: m.businessId,
+          storeId: m.storeId,
+          status: CommerceMediaStatus.READY,
+          ownerType: to.type,
+          ownerId: to.id,
+          position: m.position,
+          quarantinePath: mediaPaths.quarantine(m.businessId, id),
+          declaredContentType: m.declaredContentType,
+          declaredBytes: m.declaredBytes,
+          uploadExpiresAt: new Date(),
+          mimeType: m.mimeType,
+          originalBytes: m.originalBytes,
+          width: m.width,
+          height: m.height,
+          checksum: m.checksum,
+          renditions: renditions as Prisma.InputJsonValue,
+          storedBytes: m.storedBytes,
+          alt: m.alt,
+        },
+      });
+      copied++;
+    }
+    return { copied, failed: false };
+  }
+
+  /** Archiva todas las fotos de un dueño (p. ej. al borrar un borrador). */
+  async archiveAllFor(
+    businessId: string,
+    ownerType: CommerceMediaOwnerType,
+    ownerId: string,
+  ) {
+    const items = await this.prisma.commerceMedia.findMany({
+      where: { businessId, ownerType, ownerId, archivedAt: null },
+      select: { id: true },
+    });
+    for (const m of items) await this.remove(businessId, m.id);
+    return items.length;
+  }
+
   async usage(businessId: string) {
     const [live, stored] = await Promise.all([
       this.prisma.commerceMedia.count({

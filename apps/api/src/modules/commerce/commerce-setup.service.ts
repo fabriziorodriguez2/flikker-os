@@ -113,7 +113,18 @@ export class CommerceSetupService {
     if (dto.city !== undefined) data.city = text(dto.city);
     if (dto.region !== undefined) data.region = text(dto.region);
     if (dto.country !== undefined) data.country = dto.country;
-    if (dto.currency !== undefined) data.currency = dto.currency;
+    if (dto.currency !== undefined) {
+      // Los precios se cargaron en una moneda: cambiarla los volvería falsos.
+      const priced = await this.prisma.commerceProduct.count({
+        where: { storeId: store.id, currency: { not: dto.currency } },
+      });
+      if (priced > 0) {
+        throw new ConflictException(
+          'Ya tenés productos con precio en otra moneda. Para cambiarla, escribinos.',
+        );
+      }
+      data.currency = dto.currency;
+    }
     if (dto.primaryColor !== undefined) data.primaryColor = dto.primaryColor;
     if (dto.secondaryColor !== undefined)
       data.secondaryColor = dto.secondaryColor;

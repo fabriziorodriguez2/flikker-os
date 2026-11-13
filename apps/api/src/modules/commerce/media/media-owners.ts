@@ -52,3 +52,54 @@ export const DEFAULT_MEDIA_OWNER_RESOLVERS: MediaOwnerResolver[] = [
   storeResolver(CommerceMediaOwnerType.STORE_LOGO),
   storeResolver(CommerceMediaOwnerType.STORE_COVER),
 ];
+
+/**
+ * Productos (C2.2): hasta `maxItems` fotos. No se suben fotos a un producto
+ * archivado. Públicas solo si el producto está activo y la tienda publicada.
+ */
+export function productMediaResolver(maxItems: number): MediaOwnerResolver {
+  return {
+    type: CommerceMediaOwnerType.PRODUCT,
+    maxItems,
+    async assertOwner(prisma, businessId, ownerId) {
+      const product = await prisma.commerceProduct.findFirst({
+        where: { id: ownerId, businessId, archivedAt: null },
+        select: { id: true },
+      });
+      if (!product) throw new MediaOwnerNotFoundError();
+    },
+    async canPublish(prisma, businessId, ownerId) {
+      const product = await prisma.commerceProduct.findFirst({
+        where: { id: ownerId, businessId, archivedAt: null },
+        select: { status: true, store: { select: { status: true } } },
+      });
+      return (
+        product?.status === 'ACTIVE' &&
+        product.store.status === CommerceStatus.ACTIVE
+      );
+    },
+  };
+}
+
+/** Categorías (C2.2): una imagen opcional. */
+export const categoryMediaResolver: MediaOwnerResolver = {
+  type: CommerceMediaOwnerType.CATEGORY,
+  maxItems: 1,
+  async assertOwner(prisma, businessId, ownerId) {
+    const category = await prisma.commerceCategory.findFirst({
+      where: { id: ownerId, businessId, archivedAt: null },
+      select: { id: true },
+    });
+    if (!category) throw new MediaOwnerNotFoundError();
+  },
+  async canPublish(prisma, businessId, ownerId) {
+    const category = await prisma.commerceCategory.findFirst({
+      where: { id: ownerId, businessId, archivedAt: null },
+      select: { visible: true, store: { select: { status: true } } },
+    });
+    return (
+      Boolean(category?.visible) &&
+      category?.store.status === CommerceStatus.ACTIVE
+    );
+  },
+};

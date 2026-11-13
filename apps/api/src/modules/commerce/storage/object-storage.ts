@@ -65,6 +65,12 @@ export interface ObjectStorage {
     path: string,
     expiresInSeconds: number,
   ): Promise<string>;
+  /** Varias URLs firmadas de una vez (listados): en el mismo orden. */
+  signedReadUrls(
+    bucket: string,
+    paths: string[],
+    expiresInSeconds: number,
+  ): Promise<string[]>;
   publicUrl(bucket: string, path: string): string;
 }
 
@@ -113,6 +119,9 @@ export class DisabledObjectStorage implements ObjectStorage {
     return Promise.reject(this.error());
   }
   signedReadUrl(): Promise<string> {
+    return Promise.reject(this.error());
+  }
+  signedReadUrls(): Promise<string[]> {
     return Promise.reject(this.error());
   }
   publicUrl(): string {

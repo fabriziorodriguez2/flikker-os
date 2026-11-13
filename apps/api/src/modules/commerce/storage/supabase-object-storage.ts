@@ -183,6 +183,39 @@ export class SupabaseObjectStorage implements ObjectStorage {
     return `${this.base}${signed.startsWith('/') ? '' : '/'}${signed}`;
   }
 
+  /** Firma en lote (un solo pedido para todo un listado). */
+  async signedReadUrls(
+    bucket: string,
+    paths: string[],
+    expiresInSeconds: number,
+  ): Promise<string[]> {
+    if (paths.length === 0) return [];
+    assertSafePath(bucket);
+    paths.forEach(assertSafePath);
+    const response = await this.request(
+      `/object/sign/${encodeURIComponent(bucket)}`,
+      {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ expiresIn: expiresInSeconds, paths }),
+      },
+    );
+    const body = (await response!.json()) as {
+      path?: string;
+      signedURL?: string;
+      signedUrl?: string;
+    }[];
+    const byPath = new Map(
+      body.map((r) => [r.path, r.signedURL ?? r.signedUrl]),
+    );
+    return paths.map((p) => {
+      const signed = byPath.get(p);
+      if (!signed)
+        throw new StorageError('Storage no firmó todas las URLs', true);
+      return `${this.base}${signed.startsWith('/') ? '' : '/'}${signed}`;
+    });
+  }
+
   publicUrl(bucket: string, path: string): string {
     return `${this.base}/object/public/${this.objectPath(bucket, path)}`;
   }

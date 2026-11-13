@@ -17,14 +17,23 @@ import { CommerceMediaService } from './media/commerce-media.service';
 import { CommerceMediaController } from './media/commerce-media.controller';
 import { MEDIA_LIMITS, mediaLimitsFromEnv } from './media/media-limits';
 import {
+  categoryMediaResolver,
   DEFAULT_MEDIA_OWNER_RESOLVERS,
   MEDIA_OWNER_RESOLVERS,
+  productMediaResolver,
 } from './media/media-owners';
 import { MediaCleanupScheduler } from './media/media-cleanup.scheduler';
+import { CommerceCatalogController } from './catalog/commerce-catalog.controller';
+import { CommerceCatalogService } from './catalog/commerce-catalog.service';
+import {
+  CATALOG_LIMITS,
+  type CatalogLimits,
+  catalogLimitsFromEnv,
+} from './catalog/catalog-rules';
 
 /**
- * Flikker Commerce, C1: activación, presentación y configuración de la
- * tienda. Sin catálogo, carrito, pedidos ni pagos (fases siguientes).
+ * Flikker Commerce: activación y configuración de la tienda (C1), fotos
+ * (C2.1) y catálogo (C2.2). Sin carrito, pedidos ni pagos todavía.
  */
 @Module({
   imports: [PlansModule],
@@ -33,6 +42,7 @@ import { MediaCleanupScheduler } from './media/media-cleanup.scheduler';
     CommerceSetupController,
     BusinessModulesController,
     CommerceMediaController,
+    CommerceCatalogController,
     LocalStorageController,
   ],
   providers: [
@@ -51,9 +61,22 @@ import { MediaCleanupScheduler } from './media/media-cleanup.scheduler';
       provide: MEDIA_LIMITS,
       useFactory: () => mediaLimitsFromEnv(process.env),
     },
-    { provide: MEDIA_OWNER_RESOLVERS, useValue: DEFAULT_MEDIA_OWNER_RESOLVERS },
+    {
+      provide: CATALOG_LIMITS,
+      useFactory: () => catalogLimitsFromEnv(process.env),
+    },
+    {
+      provide: MEDIA_OWNER_RESOLVERS,
+      useFactory: (limits: CatalogLimits) => [
+        ...DEFAULT_MEDIA_OWNER_RESOLVERS,
+        productMediaResolver(limits.maxPhotosPerProduct),
+        categoryMediaResolver,
+      ],
+      inject: [CATALOG_LIMITS],
+    },
     CommerceMediaService,
     MediaCleanupScheduler,
+    CommerceCatalogService,
   ],
   exports: [CommerceService, CommerceMediaService],
 })
