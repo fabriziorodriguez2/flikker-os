@@ -717,6 +717,7 @@ model Business {
   intelligencePlans             IntelligencePlan[]
   commerceStore                 CommerceStore?
   commerceZones                 CommerceDeliveryZone[]
+  commerceMedia                 CommerceMedia[]
 }
 
 // ---------------------------------------------------------------------------
@@ -4353,6 +4354,7 @@ model CommerceStore {
   business Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
   branch   Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
   zones    CommerceDeliveryZone[]
+  media    CommerceMedia[]
 
   @@map("commerce_stores")
 }
@@ -4397,4 +4399,70 @@ model CommerceDeliveryZone {
   @@index([storeId, archivedAt])
   @@index([storeId, neighborhoodId])
   @@map("commerce_delivery_zones")
+}
+
+// ---------------------------------------------------------------------------
+// Flikker Commerce C2.1 — fotos. Los archivos viven en un almacenamiento de
+// objetos (Supabase Storage o local en desarrollo); acá solo rutas y datos.
+// Flujo: UPLOADING (cuarentena privada) → PROCESSING → READY | REJECTED.
+// Solo una foto READY se puede asociar a algo (logo, portada, producto).
+// ---------------------------------------------------------------------------
+
+enum CommerceMediaStatus {
+  UPLOADING
+  PROCESSING
+  READY
+  REJECTED
+}
+
+enum CommerceMediaOwnerType {
+  PRODUCT
+  STORE_LOGO
+  STORE_COVER
+}
+
+model CommerceMedia {
+  id                  String                  @id @default(uuid())
+  businessId          String                  @map("business_id")
+  storeId             String                  @map("store_id")
+  status              CommerceMediaStatus     @default(UPLOADING)
+  /// A qué está asociada (null mientras está suelta, recién procesada).
+  ownerType           CommerceMediaOwnerType? @map("owner_type")
+  ownerId             String?                 @map("owner_id")
+  position            Int                     @default(0)
+  /// Lo que subió la persona, en el bucket privado. Se borra al procesar.
+  quarantinePath      String                  @map("quarantine_path")
+  declaredContentType String                  @map("declared_content_type")
+  declaredBytes       Int                     @map("declared_bytes")
+  /// Pasado este momento, una subida sin completar se descarta.
+  uploadExpiresAt     DateTime                @map("upload_expires_at")
+  /// Tipo detectado por los bytes (no por la extensión ni el encabezado).
+  mimeType            String?                 @map("mime_type")
+  originalBytes       Int?                    @map("original_bytes")
+  width               Int?
+  height              Int?
+  checksum            String?
+  /// { thumb|sm|md|lg: { path, width, height, bytes } } en el bucket privado.
+  renditions          Json?
+  storedBytes         Int                     @default(0) @map("stored_bytes")
+  /// Copiada al bucket público (explícito y reversible).
+  publishedAt         DateTime?               @map("published_at")
+  rejectionReason     String?                 @map("rejection_reason")
+  processingAttempts  Int                     @default(0) @map("processing_attempts")
+  alt                 String?
+  /// Borrada por el dueño: deja de servirse ya; los archivos se purgan después.
+  archivedAt          DateTime?               @map("archived_at")
+  purgeAfter          DateTime?               @map("purge_after")
+  purgedAt            DateTime?               @map("purged_at")
+  createdAt           DateTime                @default(now()) @map("created_at")
+  updatedAt           DateTime                @updatedAt @map("updated_at")
+
+  business Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  store    CommerceStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, status])
+  @@index([ownerType, ownerId, archivedAt])
+  @@index([status, uploadExpiresAt])
+  @@index([purgeAfter])
+  @@map("commerce_media")
 }
