@@ -120,6 +120,22 @@ Implementado como se describe en §3, con estos ajustes:
 - **Los 4 logos existentes no se migran** (tarea aparte). `logoMediaId` y `coverMediaId` no se agregaron todavía: la asociación usa `ownerType` y `ownerId`.
 - **Verificado en Docker:** la imagen de producción (`node:22-slim`), construida desde `git archive`, ejecuta el procesamiento compilado (ver "Integración de Sharp en Docker").
 
+### C2.2 — Catálogo (hecho, commits `145d254`, `8f71dce`, `34f1073`)
+
+- **Modelo** (`commerce_categories`, `commerce_products`, migración aditiva `20261124090000_commerce_catalog`):
+  - precio y precio anterior en `Decimal(12,2)`; viajan como texto (`"350.50"`), nunca como float;
+  - moneda copiada de la tienda en cada producto; la moneda de la tienda queda bloqueada si ya hay precios en otra;
+  - slug único por tienda; `version` para bloqueo optimista (409 si otra pestaña editó);
+  - estados `DRAFT`, `ACTIVE`, `INACTIVE`, `ARCHIVED`. "Agotado" es disponibilidad, no estado: `soldOutUntil` (medianoche de la tienda) o stock en 0;
+  - `firstActivatedAt`: un producto que estuvo a la venta nunca se borra, solo se archiva. Solo un borrador que nunca se activó se borra de verdad;
+  - restaurar un archivado que estaba activo lo deja pausado (nada se publica por sorpresa).
+- **API** `/commerce/catalog` (OWNER y ADMIN, mismos guards). Todo se busca por `{ id, businessId }`; categorías y fotos tienen que ser del mismo negocio. Con Commerce desactivado responde 409 y los datos se conservan.
+- **Fotos:** hasta 8 por producto (resolver `PRODUCT`), 1 por categoría (`CATEGORY`). Duplicar copia los archivos a rutas nuevas; si el proveedor falla a mitad, el producto se crea igual y se informa cuántas fotos se copiaron. Las miniaturas del listado se firman en lote.
+- **Qué podrá ver el público:** `publicProductWhere()` en `catalog/catalog-rules.ts` (activo, no archivado, sin categoría o con categoría visible y no archivada). C2.4 tiene que usar ese filtro y además exigir la tienda publicada.
+- **Auditoría:** alta, cambio de precio (de/a), cambio de estado, agotado hoy, archivar, restaurar, duplicar y borrar.
+- **Panel:** Commerce → Productos y Categorías (`/dashboard/commerce/productos`, `/categorias`).
+- **Para C3 (pedidos):** cada línea de pedido tiene que guardar una copia (nombre, precio, moneda, variante y adicionales elegidos) y referenciar el producto con `onDelete: SetNull` o `Restrict`. Nunca leer el precio del producto al mostrar un pedido viejo.
+
 ### Límites y costos configurables (API)
 
 | Variable | Default | Para qué |
@@ -136,6 +152,9 @@ Implementado como se describe en §3, con estos ajustes:
 | `COMMERCE_MEDIA_MAX_PROCESSING_ATTEMPTS` | 3 | Reintentos ante errores del proveedor |
 | `COMMERCE_MEDIA_CLEANUP_CRON` | `17 * * * *` | Frecuencia de la limpieza |
 | `COMMERCE_GEOCODER_DAILY_LIMIT` | 2.500 | Tope diario de búsquedas (una esquina = 2) |
+| `COMMERCE_MAX_PRODUCTS_PER_STORE` | 1.000 | Productos no archivados por tienda |
+| `COMMERCE_MAX_CATEGORIES_PER_STORE` | 100 | Categorías no archivadas por tienda |
+| `COMMERCE_MAX_PHOTOS_PER_PRODUCT` | 8 | Fotos por producto (nunca más de 8) |
 
 **Costo estimado en Supabase Free:** una foto procesada pesa unos 100-250 KB entre las 4 versiones (el original se borra). Con los defaults, un negocio usa como máximo 150 MB, y los 1 GB del plan alcanzan para unos 6 negocios en el tope. Antes de abrir a más comercios o publicar tiendas, conviene pasar a Pro o bajar `COMMERCE_MEDIA_MAX_STORED_BYTES_PER_BUSINESS`.
 
@@ -169,7 +188,7 @@ git archive --format=tar HEAD | docker build -t flikker-api-check -
 docker run --rm -i --entrypoint node flikker-api-check - < apps/api/scripts/sharp-docker-check.cjs
 ```
 
-Se construye desde `git archive` porque `.dockerignore` excluye solo el `.env` de la raíz, no `apps/api/.env` (ver riesgos).
+Se construye desde `git archive` por prolijidad. Desde el commit `0daa6a9`, `.dockerignore` excluye los `.env` de todas las carpetas (salvo `.env.example`) y las claves, así que `docker build .` tampoco copia secretos. Se verificó en la etapa de build y en la imagen final.
 
 ## 1. Qué se reutiliza de C1
 
@@ -399,7 +418,8 @@ Los buckets **no son migraciones de Prisma**. Se crean con un script idempotente
 
 ## 9. Riesgos
 
-- **`.dockerignore` no excluye `apps/api/.env`:** un `docker build .` local copiaría esas credenciales a una capa intermedia. Railway construye desde git (sin `.env`), así que hoy no afecta a producción. Propuesta: cambiar `.env` por `**/.env*` en `.dockerignore` (no lo toqué: pide tu OK porque cambia el build de producción).
+- ~~**`.dockerignore` no excluía `apps/api/.env`**~~ — resuelto en `0daa6a9` (ver "Integración de Sharp en Docker").
+- **Subidas tardías:** la URL firmada de Supabase sigue sirviendo 2 h aunque Flikker la venza a los 10 min. Un archivo que llega tarde nunca se procesa ni se asocia; la limpieza lo vuelve a borrar durante `max(2 h, TTL) + 1 h`. Falta verificarlo contra un proyecto real de desarrollo.
 - **Topes y caché por proceso:** los de geocodificación y el semáforo de sharp son por instancia; con varias réplicas se multiplican.
 
 - **Supabase Free:**
