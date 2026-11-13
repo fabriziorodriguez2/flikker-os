@@ -7,6 +7,7 @@ import { ArrowRight, LoaderCircle, Store } from "lucide-react";
 import Card from "@/components/ui/card";
 import CommercePresentation from "./commerce-presentation";
 import CommerceAdmin from "./commerce-admin";
+import CommerceSubnav from "./_catalogo/commerce-subnav";
 import {
   commerceScreen,
   readApiError,
@@ -106,8 +107,13 @@ export default function CommerceClient() {
       />
     );
   }
-  if (screen === "setup") return <SetupInProgress view={view} />;
-  return <CommerceAdmin view={view} />;
+  // Con la tienda activada (aunque falte configurar), el catálogo ya se puede cargar.
+  return (
+    <div className="space-y-5">
+      <CommerceSubnav />
+      {screen === "setup" ? <SetupInProgress view={view} /> : <CommerceAdmin view={view} />}
+    </div>
+  );
 }
 
 function SetupInProgress({ view }: { view: CommerceView }) {
