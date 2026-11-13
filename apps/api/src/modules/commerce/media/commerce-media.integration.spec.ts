@@ -235,6 +235,36 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('disco local: el panel (otro origen) puede subir directo, como con Supabase', async () => {
+    const ctx = await store('cors');
+    const res = await http()
+      .post('/commerce/media/uploads')
+      .set(as(ctx.owner, ctx.biz))
+      .send({ contentType: 'image/jpeg', sizeBytes: jpeg.length })
+      .expect(201);
+    const path = new URL(res.body.upload.url as string).pathname;
+    const pre = await http()
+      .options(path)
+      .set('Origin', 'http://localhost:3100')
+      .set('Access-Control-Request-Method', 'PUT')
+      .expect(204);
+    expect(pre.headers['access-control-allow-origin']).toBe('*');
+    expect(pre.headers['access-control-allow-methods']).toContain('PUT');
+    const put = await http()
+      .put(path)
+      .set('Origin', 'http://localhost:3100')
+      .set('Content-Type', 'image/jpeg')
+      .send(jpeg)
+      .expect(200);
+    expect(put.headers['access-control-allow-origin']).toBe('*');
+    // Un token inválido sigue sin servir.
+    await http()
+      .put(`${path}x`)
+      .set('Content-Type', 'image/jpeg')
+      .send(jpeg)
+      .expect(404);
+  });
+
   it('subida válida: entra a cuarentena privada, se procesa y queda lista, sin GPS', async () => {
     const ctx = await store('ok');
     const view = await upload(ctx, jpeg);

@@ -3,6 +3,7 @@ import {
   Get,
   Inject,
   NotFoundException,
+  Options,
   Param,
   PayloadTooLargeException,
   Put,
@@ -41,10 +42,29 @@ export class LocalStorageController {
     return this.storage;
   }
 
+  /**
+   * El panel (otro origen en desarrollo) sube directo, como con Supabase.
+   * La autorización es el token de la URL, no cookies: CORS abierto alcanza.
+   */
+  @Options('upload/:token')
+  @HttpCode(204)
+  preflight(@Res({ passthrough: true }) res: Response) {
+    this.local();
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'PUT');
+    res.setHeader('Access-Control-Allow-Headers', 'content-type, x-upsert');
+    res.setHeader('Access-Control-Max-Age', '600');
+  }
+
   @Put('upload/:token')
   @HttpCode(200)
-  async upload(@Param('token') token: string, @Req() req: Request) {
+  async upload(
+    @Param('token') token: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const storage = this.local();
+    res.setHeader('Access-Control-Allow-Origin', '*');
     const payload = storage.verify(token, 'upload');
     if (!payload)
       throw new NotFoundException('La URL de subida venció o no es válida.');
