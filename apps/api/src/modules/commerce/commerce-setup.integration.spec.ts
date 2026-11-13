@@ -48,6 +48,11 @@ const geocodeSearch = jest.fn().mockResolvedValue([
     city: 'Montevideo',
     region: 'Montevideo',
     country: 'UY',
+    confidence: 1,
+    precision: 'EXACT',
+    resultType: 'building',
+    suburb: 'Pocitos',
+    kind: 'ADDRESS',
   },
 ]);
 const fakeGeocoder: GeocoderProvider = { name: 'none', search: geocodeSearch };
@@ -364,6 +369,176 @@ describe('Flikker Commerce — onboarding de la tienda (integration)', () => {
       });
       // Sin ubicación todavía: sin sesgo de cercanía.
       expect(geocodeSearch).toHaveBeenCalledWith('Av Brasil 2800', 'UY', null);
+    });
+  });
+
+  describe('C2.0 — ubicación aproximada y cobertura por dirección', () => {
+    const exact = {
+      label: 'Av. Brasil 2800, Montevideo, Uruguay',
+      lat: -34.9105,
+      lng: -56.1505,
+      addressLine: 'Av. Brasil 2800',
+      city: 'Montevideo',
+      region: 'Montevideo',
+      country: 'UY',
+      confidence: 1,
+      precision: 'EXACT',
+      resultType: 'building',
+      suburb: 'Pocitos',
+      kind: 'ADDRESS',
+    };
+
+    it('un pin aproximado no deja completar el paso 1 hasta confirmarlo', async () => {
+      const { biz, owner } = await enabledStore('approx');
+      await http()
+        .patch('/commerce/identity')
+        .set(as(owner, biz))
+        .send({ ...identity('approx'), locationSource: 'GEOCODE_APPROXIMATE' })
+        .expect(200);
+      const blocked = await http()
+        .post('/commerce/steps/1/complete')
+        .set(as(owner, biz))
+        .expect(400);
+      expect(blocked.body.message).toContain(
+        'Confirmá la ubicación de tu local',
+      );
+      await http()
+        .patch('/commerce/identity')
+        .set(as(owner, biz))
+        .send({ locationSource: 'CONFIRMED' })
+        .expect(200);
+      await http()
+        .post('/commerce/steps/1/complete')
+        .set(as(owner, biz))
+        .expect(200);
+      // Arrastrar el pin también lo confirma.
+      await http()
+        .patch('/commerce/identity')
+        .set(as(owner, biz))
+        .send({
+          latitude: -34.911,
+          longitude: -56.151,
+          locationSource: 'MANUAL_PIN',
+        })
+        .expect(200);
+      const store = await prisma.commerceStore.findUniqueOrThrow({
+        where: { businessId: biz },
+      });
+      expect(store.locationConfirmedAt).not.toBeNull();
+    });
+
+    it('"Confirmar" sin pin se rechaza', async () => {
+      const { biz, owner } = await enabledStore('approx-nopin');
+      await http()
+        .patch('/commerce/identity')
+        .set(as(owner, biz))
+        .send({ locationSource: 'CONFIRMED' })
+        .expect(400);
+    });
+
+    it('cada resultado trae el barrio oficial y si coincide con el del proveedor', async () => {
+      const { biz, owner } = await enabledStore('annotate');
+      geocodeSearch.mockResolvedValueOnce([
+        exact,
+        { ...exact, suburb: 'Punta Carretas', label: 'mismatch' },
+      ]);
+      const res = await http()
+        .get('/commerce/geocode')
+        .query({ q: 'Avenida Brasil 2800' })
+        .set(as(owner, biz))
+        .expect(200);
+      expect(res.body.results[0]).toMatchObject({
+        cityId: 'uy-montevideo',
+        neighborhood: { name: 'Pocitos' },
+        neighborhoodConsistent: true,
+      });
+      expect(res.body.results[1].neighborhoodConsistent).toBe(false);
+    });
+
+    describe('POST /commerce/coverage/address', () => {
+      let biz: string;
+      let owner: string;
+      beforeAll(async () => {
+        ({ biz, owner } = await enabledStore('addr-coverage'));
+        await http()
+          .patch('/commerce/identity')
+          .set(as(owner, biz))
+          .send(identity('addr-coverage'))
+          .expect(200);
+        await http()
+          .patch('/commerce/delivery-modes')
+          .set(as(owner, biz))
+          .send({ deliveryEnabled: true })
+          .expect(200);
+        const nbs = await http()
+          .get('/commerce/neighborhoods')
+          .set(as(owner, biz))
+          .expect(200);
+        const pocitos = (
+          nbs.body.neighborhoods.features as {
+            properties: { id: string; name: string };
+          }[]
+        ).find((f) => f.properties.name === 'Pocitos')!.properties.id;
+        await http()
+          .put('/commerce/neighborhood-zones')
+          .set(as(owner, biz))
+          .send({
+            cityId: 'uy-montevideo',
+            items: [{ neighborhoodId: pocitos, fee: 80 }],
+          })
+          .expect(200);
+      });
+      const ask = (q: string) =>
+        http()
+          .post('/commerce/coverage/address')
+          .set(as(owner, biz))
+          .send({ q, orderAmount: 500 });
+
+      it('dirección exacta y coherente → decide la cobertura con su tarifa', async () => {
+        geocodeSearch.mockResolvedValueOnce([exact]);
+        const res = await ask('Avenida Brasil 2800').expect(200);
+        expect(res.body).toMatchObject({
+          status: 'RESOLVED',
+          candidate: { neighborhood: { name: 'Pocitos' } },
+          coverage: { covered: true, zone: { fee: 80 } },
+        });
+      });
+
+      it('resultado aproximado → pide confirmar el punto, sin decidir', async () => {
+        geocodeSearch.mockResolvedValueOnce([
+          { ...exact, precision: 'APPROXIMATE', confidence: 0.75 },
+        ]);
+        const res = await ask('Brasil 2800').expect(200);
+        expect(res.body).toMatchObject({
+          status: 'NEEDS_CONFIRMATION',
+          coverage: null,
+        });
+      });
+
+      it('el barrio del proveedor contradice al oficial → pide confirmar', async () => {
+        geocodeSearch.mockResolvedValueOnce([
+          { ...exact, suburb: 'Punta Carretas' },
+        ]);
+        const res = await ask('Avenida Brasil 2801').expect(200);
+        expect(res.body.status).toBe('NEEDS_CONFIRMATION');
+      });
+
+      it('una esquina que no se puede resolver lo dice; nunca usa el centro de la ciudad', async () => {
+        const res = await ask('Rambla Gandhi y Ellauri, Montevideo').expect(
+          200,
+        );
+        expect(res.body).toEqual({
+          status: 'INTERSECTION_UNRESOLVED',
+          candidate: null,
+          coverage: null,
+        });
+      });
+
+      it('sin resultados útiles → NOT_FOUND', async () => {
+        geocodeSearch.mockResolvedValueOnce([]);
+        const res = await ask('Calle que no existe 9999').expect(200);
+        expect(res.body.status).toBe('NOT_FOUND');
+      });
     });
   });
 

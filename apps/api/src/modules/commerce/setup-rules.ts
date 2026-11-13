@@ -215,6 +215,8 @@ export interface StoreForSteps {
   country: string | null;
   latitude: number | null;
   longitude: number | null;
+  /** Null con coordenadas = ubicación aproximada sin confirmar. */
+  locationConfirmedAt?: Date | null;
   currency: string | null;
   timezone: string | null;
   subdomain: string | null;
@@ -266,6 +268,12 @@ export function stepProblems(
         store.latitude !== null && store.longitude !== null,
         'Ubicá tu local en el mapa.',
       );
+      if (store.latitude !== null && store.longitude !== null) {
+        need(
+          store.locationConfirmedAt !== null,
+          'Confirmá la ubicación de tu local en el mapa: la búsqueda dio un resultado aproximado.',
+        );
+      }
       need(Boolean(store.currency), 'Falta la moneda.');
       need(Boolean(store.timezone), 'Falta la zona horaria.');
       need(Boolean(store.subdomain), 'Elegí la dirección de tu tienda.');

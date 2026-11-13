@@ -2,17 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ImagePlus, Trash2, XCircle } from "lucide-react";
+import Button from "@/components/ui/button";
 import Card from "@/components/ui/card";
 import FormField from "@/components/ui/form-field";
 import { Input, Textarea } from "@/components/ui/input";
 import type { CommerceStoreFields } from "../commerce-view";
-import AddressSearch from "./address-search";
+import AddressSearch, { needsConfirmation } from "./address-search";
 import CommerceMap from "./commerce-map";
 import { commerceRequest, useAutosave } from "./setup-api";
 import type { StepProps } from "./setup-wizard";
 import { identityFieldProblem } from "./identity-rules";
 
-type Identity = Pick<
+type Identity = { locationSource?: "GEOCODE_EXACT" | "GEOCODE_APPROXIMATE" | "MANUAL_PIN" | "CONFIRMED" } & Pick<
   CommerceStoreFields,
   | "publicName"
   | "description"
@@ -29,6 +30,7 @@ type Identity = Pick<
   | "country"
   | "latitude"
   | "longitude"
+  | "locationConfirmedAt"
   | "currency"
   | "timezone"
   | "subdomain"
@@ -97,6 +99,7 @@ export default function StepIdentity({ view, registerFlush, onSaveState }: StepP
       country: s?.country ?? (prefill.country?.length === 2 ? prefill.country : "UY"),
       latitude: s?.latitude ?? null,
       longitude: s?.longitude ?? null,
+      locationConfirmedAt: s?.locationConfirmedAt ?? null,
       currency: s?.currency ?? prefill.currency ?? "UYU",
       timezone: s?.timezone ?? prefill.timezone ?? "America/Montevideo",
       subdomain: s?.subdomain ?? (view.suggestedSubdomain || null),
@@ -127,9 +130,14 @@ export default function StepIdentity({ view, registerFlush, onSaveState }: StepP
     const patch: Partial<Identity> = {};
     for (const key of Object.keys(initial) as (keyof Identity)[]) {
       // El subdominio sugerido se reserva recién cuando se confirma libre.
-      if (["latitude", "longitude", "logoUrl", "coverImageUrl", "subdomain"].includes(key)) continue;
+      if (
+        ["latitude", "longitude", "logoUrl", "coverImageUrl", "subdomain", "locationSource", "locationConfirmedAt"].includes(key)
+      ) {
+        continue;
+      }
       if (identityFieldProblem(key, initial[key])) continue;
-      if ((s?.[key] ?? null) === null && initial[key] !== null && initial[key] !== "") {
+      const saved = (s as Record<string, unknown> | null)?.[key] ?? null;
+      if (saved === null && initial[key] !== null && initial[key] !== "") {
         (patch as Record<string, unknown>)[key] = initial[key];
       }
     }
@@ -144,7 +152,11 @@ export default function StepIdentity({ view, registerFlush, onSaveState }: StepP
       const problem = identityFieldProblem(key, value);
       if (problem) errors[key] = problem;
       // El subdominio se guarda cuando la API confirma que está libre.
-      else if (key !== "subdomain") (valid as Record<string, unknown>)[key] = value;
+      // El subdominio se guarda cuando la API confirma que está libre; la
+      // marca de confirmación la decide el servidor a partir de locationSource.
+      else if (key !== "subdomain" && key !== "locationConfirmedAt") {
+        (valid as Record<string, unknown>)[key] = value;
+      }
     }
     setFieldErrors((current) => {
       const next = { ...current };
@@ -401,9 +413,12 @@ export default function StepIdentity({ view, registerFlush, onSaveState }: StepP
           <AddressSearch
             label="Buscá tu dirección"
             onPick={(result) => {
+              const confirmed = !needsConfirmation(result);
               update({
                 latitude: result.lat,
                 longitude: result.lng,
+                locationSource: confirmed ? "GEOCODE_EXACT" : "GEOCODE_APPROXIMATE",
+                locationConfirmedAt: confirmed ? new Date().toISOString() : null,
                 ...(result.addressLine ? { addressLine: result.addressLine } : {}),
                 ...(result.city ? { city: result.city } : {}),
                 ...(result.region ? { region: result.region } : {}),
@@ -415,10 +430,24 @@ export default function StepIdentity({ view, registerFlush, onSaveState }: StepP
           <CommerceMap
             store={store}
             storeDraggable
-            onStoreMove={(p) => update({ latitude: round6(p.lat), longitude: round6(p.lng) })}
+            onStoreMove={(p) =>
+              update({
+                latitude: round6(p.lat),
+                longitude: round6(p.lng),
+                locationSource: "MANUAL_PIN",
+                locationConfirmedAt: new Date().toISOString(),
+              })
+            }
             onMapClick={(p) => {
               // Sin pin todavía: tocar el mapa lo pone. Con pin, se arrastra.
-              if (!store) update({ latitude: round6(p.lat), longitude: round6(p.lng) });
+              if (!store) {
+                update({
+                  latitude: round6(p.lat),
+                  longitude: round6(p.lng),
+                  locationSource: "MANUAL_PIN",
+                  locationConfirmedAt: new Date().toISOString(),
+                });
+              }
             }}
             fitKey={fitKey}
             ariaLabel="Mapa para ubicar tu local. Buscá la dirección o tocá el mapa; después arrastrá el pin para ajustarlo."
@@ -426,9 +455,21 @@ export default function StepIdentity({ view, registerFlush, onSaveState }: StepP
           />
           <p className="text-xs text-[color:var(--panel-text-muted)]">
             {store
-              ? "Arrastrá el pin si no quedó exactamente sobre tu local."
+              ? form.locationConfirmedAt
+                ? "Arrastrá el pin si no quedó exactamente sobre tu local."
+                : "La búsqueda dio una ubicación aproximada. Arrastrá el pin hasta tu local o confirmá que está bien."
               : "Buscá tu dirección o tocá el mapa donde está tu local."}
           </p>
+          {store && !form.locationConfirmedAt ? (
+            <Button
+              size="sm"
+              variant="primary"
+              className="justify-self-start"
+              onClick={() => update({ locationSource: "CONFIRMED", locationConfirmedAt: new Date().toISOString() })}
+            >
+              Confirmar ubicación
+            </Button>
+          ) : null}
           <FormField label="Dirección" htmlFor="c-address" required>
             <Input id="c-address" autoComplete="address-line1" {...text("addressLine")} />
           </FormField>

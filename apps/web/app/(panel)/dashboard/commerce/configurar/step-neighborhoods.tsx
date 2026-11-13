@@ -8,7 +8,7 @@ import Card from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { supportWhatsAppHref } from "@/src/config/support";
 import type { CommerceZone } from "../commerce-view";
-import AddressSearch from "./address-search";
+import AddressSearch, { needsConfirmation } from "./address-search";
 import NeighborhoodMap, { type NeighborhoodCollection } from "./neighborhood-map";
 import {
   applyCommonToAll,
@@ -470,6 +470,14 @@ export default function StepNeighborhoods({ view, registerFlush, onSaveState, re
           <AddressSearch
             label="¿Llega el delivery a esta dirección?"
             onPick={(result) => {
+              // Mismo criterio que el checkout: sin un punto exacto y coherente
+              // con el barrio, no se afirma la cobertura.
+              if (needsConfirmation(result)) {
+                setCoverage(
+                  `Esa ubicación es aproximada${result.neighborhood ? ` (cerca de ${result.neighborhood.name})` : ""}: con una dirección con número de puerta te decimos si llega.`,
+                );
+                return;
+              }
               setCoverage("Revisando…");
               void save()
                 .catch(() => undefined)

@@ -1,4 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  approximateIntersection,
+  classifyCandidate,
+  type GeocodePrecision,
+  parseIntersection,
+  type StreetPoint,
+} from './geocode-quality';
 
 /**
  * Geocodificación (texto → coordenadas) detrás de una interfaz propia, para
@@ -32,6 +39,14 @@ export interface GeocodeResult {
   country: string | null;
   /** 0-1 si el proveedor lo informa (Geoapify). */
   confidence?: number | null;
+  /** EXACT: se puede usar tal cual. APPROXIMATE: el dueño confirma o ajusta el pin. */
+  precision: GeocodePrecision;
+  /** Tipo informado por el proveedor (building, street, amenity…). */
+  resultType: string | null;
+  /** Barrio según el proveedor, para contrastar con el barrio oficial. */
+  suburb: string | null;
+  /** INTERSECTION: esquina aproximada calculada a partir de las dos calles. */
+  kind: 'ADDRESS' | 'INTERSECTION';
 }
 
 export type GeocoderName = 'geoapify' | 'google' | 'nominatim' | 'none';
@@ -43,6 +58,16 @@ export interface GeocoderProvider {
     countryCode: string | null,
     near?: { lat: number; lng: number } | null,
   ): Promise<GeocodeResult[]>;
+  /**
+   * Puntos de una calle (búsqueda por tipo calle). Si el proveedor lo
+   * ofrece, se usa para aproximar esquinas; si no, las esquinas no se
+   * resuelven y se pide marcarlas a mano.
+   */
+  searchStreet?(
+    street: string,
+    countryCode: string | null,
+    near?: { lat: number; lng: number } | null,
+  ): Promise<StreetPoint[]>;
 }
 
 /** Lo que hay que mostrar junto a los resultados de cada proveedor. */
@@ -94,6 +119,7 @@ interface GeoapifyResult {
   suburb?: string;
   state?: string;
   country_code?: string;
+  result_type?: string;
   rank?: { confidence?: number };
 }
 
@@ -121,11 +147,25 @@ export class GeoapifyGeocoder implements GeocoderProvider {
     return params;
   }
 
+  /**
+   * Traduce y FILTRA: descarta resultados genéricos (ciudad, barrio,
+   * departamento, país) y los de confianza insuficiente; marca exactos y
+   * aproximados (C2.0).
+   */
   static mapResults(body: unknown): GeocodeResult[] {
     const results =
       (body as { results?: GeoapifyResult[] } | null)?.results ?? [];
     return results.flatMap((r) => {
       if (typeof r.lat !== 'number' || typeof r.lon !== 'number') return [];
+      const confidence =
+        typeof r.rank?.confidence === 'number' ? r.rank.confidence : null;
+      const precision = classifyCandidate({
+        resultType: r.result_type ?? null,
+        // Geoapify siempre informa confianza; si faltara, es como mínima.
+        confidence: confidence ?? 0,
+        hasHouseNumber: Boolean(r.housenumber),
+      });
+      if (!precision) return [];
       return [
         {
           label: r.formatted ?? `${r.lat}, ${r.lon}`,
@@ -137,11 +177,38 @@ export class GeoapifyGeocoder implements GeocoderProvider {
           city: r.city ?? null,
           region: r.state ?? null,
           country: r.country_code ? r.country_code.toUpperCase() : null,
-          confidence:
-            typeof r.rank?.confidence === 'number' ? r.rank.confidence : null,
+          confidence,
+          precision,
+          resultType: r.result_type ?? null,
+          suburb: r.suburb ?? null,
+          kind: 'ADDRESS' as const,
         },
       ];
     });
+  }
+
+  async searchStreet(
+    street: string,
+    countryCode: string | null,
+    near?: { lat: number; lng: number } | null,
+  ): Promise<StreetPoint[]> {
+    const params = GeoapifyGeocoder.buildParams(street, countryCode, near);
+    params.set('type', 'street');
+    params.set('apiKey', this.apiKey);
+    const body = (await this.throttle(() =>
+      fetchJson(
+        `https://api.geoapify.com/v1/geocode/search?${params.toString()}`,
+        { headers: { Accept: 'application/json' } },
+      ),
+    )) as { results?: GeoapifyResult[] } | null;
+    return (body?.results ?? []).flatMap((r) =>
+      typeof r.lat === 'number' &&
+      typeof r.lon === 'number' &&
+      r.result_type === 'street' &&
+      (r.rank?.confidence ?? 0) >= 0.8
+        ? [{ lat: r.lat, lng: r.lon }]
+        : [],
+    );
   }
 
   search(
@@ -217,6 +284,10 @@ export class GooglePlacesGeocoder implements GeocoderProvider {
             null,
           region: find('administrative_area_level_1')?.longText ?? null,
           country: find('country')?.shortText ?? null,
+          precision: 'APPROXIMATE' as const,
+          resultType: null,
+          suburb: find('sublocality')?.longText ?? null,
+          kind: 'ADDRESS' as const,
         },
       ];
     });
@@ -265,6 +336,10 @@ export class NominatimGeocoder implements GeocoderProvider {
             city: a.city ?? a.town ?? a.village ?? a.suburb ?? null,
             region: a.state ?? null,
             country: a.country_code ? a.country_code.toUpperCase() : null,
+            precision: 'APPROXIMATE' as const,
+            resultType: null,
+            suburb: a.suburb ?? null,
+            kind: 'ADDRESS' as const,
           },
         ];
       });
@@ -314,6 +389,7 @@ const CACHE_MAX_ENTRIES = 1_000;
 interface CacheEntry {
   at: number;
   results: GeocodeResult[];
+  intersectionUnresolved: boolean;
 }
 
 /**
@@ -381,11 +457,20 @@ export class GeocodingService {
     const key = `${provider}|${countryCode ?? '-'}|${nearKey}|${query.toLocaleLowerCase('es')}`;
     const hit = this.cache.get(key);
     if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
-      return { provider, attribution, results: hit.results, cached: true };
+      return {
+        provider,
+        attribution,
+        results: hit.results,
+        intersectionUnresolved: hit.intersectionUnresolved,
+        cached: true,
+      };
     }
 
+    const intersection = parseIntersection(query);
+    // Una esquina cuesta dos búsquedas (una por calle).
+    const cost = intersection ? 2 : 1;
     this.rollDay();
-    if (provider !== 'none' && this.usedToday >= this.dailyLimit) {
+    if (provider !== 'none' && this.usedToday + cost > this.dailyLimit) {
       this.logger.warn(
         `Tope diario de geocodificación alcanzado (${provider}: ${this.dailyLimit}).`,
       );
@@ -397,18 +482,68 @@ export class GeocodingService {
         limitReached: true,
       };
     }
-    if (provider !== 'none') this.usedToday++;
 
     try {
-      const results = (
-        await this.provider.search(query, countryCode, near)
-      ).slice(0, MAX_RESULTS);
+      let results: GeocodeResult[];
+      let intersectionUnresolved = false;
+      if (intersection) {
+        // Los proveedores no resuelven "Calle A y Calle B" (devuelven la
+        // ciudad). Se buscan las dos calles y se acepta la esquina solo si
+        // se tocan; si no, se pide marcarla a mano. Nunca el centro.
+        if (!this.provider.searchStreet) {
+          results = [];
+          intersectionUnresolved = true;
+        } else {
+          if (provider !== 'none') this.usedToday += cost;
+          const suffix = intersection.locality
+            ? `, ${intersection.locality}`
+            : '';
+          const [a, b] = await Promise.all([
+            this.provider.searchStreet(
+              `${intersection.first}${suffix}`,
+              countryCode,
+              near,
+            ),
+            this.provider.searchStreet(
+              `${intersection.second}${suffix}`,
+              countryCode,
+              near,
+            ),
+          ]);
+          const corner = approximateIntersection(a, b);
+          intersectionUnresolved = !corner;
+          results = corner
+            ? [
+                {
+                  label: `${intersection.first} y ${intersection.second}${suffix}`,
+                  lat: corner.point.lat,
+                  lng: corner.point.lng,
+                  addressLine: `${intersection.first} esq. ${intersection.second}`,
+                  city: intersection.locality,
+                  region: null,
+                  country: countryCode,
+                  confidence: null,
+                  precision: 'APPROXIMATE',
+                  resultType: 'intersection',
+                  suburb: null,
+                  kind: 'INTERSECTION',
+                },
+              ]
+            : [];
+        }
+      } else {
+        if (provider !== 'none') this.usedToday += cost;
+        results = (await this.provider.search(query, countryCode, near)).slice(
+          0,
+          MAX_RESULTS,
+        );
+      }
       if (this.cache.size >= CACHE_MAX_ENTRIES) {
         const oldest = this.cache.keys().next().value as string | undefined;
         if (oldest !== undefined) this.cache.delete(oldest);
       }
-      this.cache.set(key, { at: Date.now(), results });
-      return { provider, attribution, results };
+      this.cache.set(key, { at: Date.now(), results, intersectionUnresolved });
+      return { provider, attribution, results, intersectionUnresolved };
     } catch (error) {
       this.logger.warn(
         `Geocodificación falló (${provider}): ${error instanceof Error ? error.message : String(error)}`,

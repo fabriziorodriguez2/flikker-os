@@ -54,6 +54,13 @@ import {
   neighborhoodById,
 } from './geo/neighborhoods';
 import { legacyCoverage, type LegacyConversionItem } from './legacy-conversion';
+import { neighborhoodConsistent } from './geo/geocode-quality';
+
+export interface GeocodeResultLike {
+  lat: number;
+  lng: number;
+  suburb: string | null;
+}
 
 /**
  * `deliveryCityId` reservado: el dueño eligió "otra ciudad" (sin barrios
@@ -141,6 +148,14 @@ export class CommerceSetupService {
       }
       data.latitude = dto.latitude;
       data.longitude = dto.longitude;
+      // Un resultado aproximado queda pendiente: el dueño confirma o ajusta.
+      data.locationConfirmedAt =
+        dto.locationSource === 'GEOCODE_APPROXIMATE' ? null : new Date();
+    } else if (dto.locationSource === 'CONFIRMED') {
+      if (store.latitude === null || store.longitude === null) {
+        throw new BadRequestException('Primero ubicá tu local en el mapa.');
+      }
+      data.locationConfirmedAt = new Date();
     }
 
     if (dto.branchId !== undefined) {
@@ -778,6 +793,71 @@ export class CommerceSetupService {
       zone: view,
       quote: deliveryQuote(view, orderAmount),
     };
+  }
+
+  /**
+   * Agrega a cada resultado de búsqueda el barrio OFICIAL donde cae el punto
+   * y si coincide con el que informa el proveedor. Un desacuerdo no se
+   * corrige solo: se le pide al dueño que confirme el pin.
+   */
+  annotateGeocodeResults<
+    T extends { lat: number; lng: number; suburb: string | null },
+  >(results: T[]) {
+    return results.map((r) => {
+      const city = cityContaining({ lat: r.lat, lng: r.lng });
+      const nb = city
+        ? neighborhoodAt(city.id, { lat: r.lat, lng: r.lng })
+        : null;
+      return {
+        ...r,
+        cityId: city?.id ?? null,
+        neighborhood: nb ? { id: nb.id, name: nb.name } : null,
+        neighborhoodConsistent: neighborhoodConsistent(r.suburb, nb?.name),
+      };
+    });
+  }
+
+  /**
+   * Cobertura a partir del texto de una dirección: el flujo del checkout.
+   * Solo decide con un resultado EXACTO y coherente con el barrio oficial;
+   * si es aproximado, una esquina o hay desacuerdo de barrio, devuelve el
+   * candidato para que la persona confirme el punto (nunca adivina).
+   */
+  async resolveAddressCoverage(
+    businessId: string,
+    search: {
+      results: (GeocodeResultLike & { precision: 'EXACT' | 'APPROXIMATE' })[];
+      unavailable?: boolean;
+      limitReached?: boolean;
+      intersectionUnresolved?: boolean;
+    },
+    orderAmount?: number,
+  ) {
+    if (search.results.length === 0) {
+      return {
+        status: search.intersectionUnresolved
+          ? ('INTERSECTION_UNRESOLVED' as const)
+          : search.unavailable
+            ? ('GEOCODER_UNAVAILABLE' as const)
+            : ('NOT_FOUND' as const),
+        candidate: null,
+        coverage: null,
+      };
+    }
+    const [candidate] = this.annotateGeocodeResults([search.results[0]]);
+    if (candidate.precision !== 'EXACT' || !candidate.neighborhoodConsistent) {
+      return {
+        status: 'NEEDS_CONFIRMATION' as const,
+        candidate,
+        coverage: null,
+      };
+    }
+    const coverage = await this.checkCoverage(
+      businessId,
+      { lat: candidate.lat, lng: candidate.lng },
+      orderAmount,
+    );
+    return { status: 'RESOLVED' as const, candidate, coverage };
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────

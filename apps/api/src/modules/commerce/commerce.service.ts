@@ -266,6 +266,7 @@ export class CommerceService {
       country: store.country,
       latitude: store.latitude,
       longitude: store.longitude,
+      locationConfirmedAt: store.locationConfirmedAt,
       currency: store.currency,
       timezone: store.timezone,
       subdomain: store.subdomain,

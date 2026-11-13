@@ -19,9 +19,20 @@ const GEOAPIFY_BODY = {
       suburb: 'Pocitos',
       state: 'Montevideo',
       country_code: 'uy',
+      result_type: 'building',
       rank: { confidence: 1 },
     },
     { lat: 'x', lon: null },
+    // Lo que devolvió Geoapify para "Rambla Gandhi y Ellauri" en la prueba real.
+    {
+      lat: -34.83346,
+      lon: -56.16735,
+      formatted: 'Montevideo, MO, Uruguay',
+      city: 'Montevideo',
+      country_code: 'uy',
+      result_type: 'city',
+      rank: { confidence: 0.5 },
+    },
   ],
 };
 
@@ -41,7 +52,7 @@ describe('Geoapify', () => {
     });
   });
 
-  it('traduce la respuesta y descarta resultados sin coordenadas', () => {
+  it('traduce, descarta sin coordenadas y nunca devuelve el centro de la ciudad', () => {
     expect(GeoapifyGeocoder.mapResults(GEOAPIFY_BODY)).toEqual([
       {
         label: 'Avenida Brasil 2800, 11300 Montevideo, Uruguay',
@@ -52,6 +63,10 @@ describe('Geoapify', () => {
         region: 'Montevideo',
         country: 'UY',
         confidence: 1,
+        precision: 'EXACT',
+        resultType: 'building',
+        suburb: 'Pocitos',
+        kind: 'ADDRESS',
       },
     ]);
     expect(GeoapifyGeocoder.mapResults(null)).toEqual([]);
@@ -154,5 +169,94 @@ describe('GeocodingService: caché y tope global', () => {
     const service = new GeocodingService(provider);
     expect((await service.search('ab', 'UY')).results).toEqual([]);
     expect(search).not.toHaveBeenCalled();
+  });
+});
+
+describe('GeocodingService: esquinas (C2.0)', () => {
+  const base = {
+    label: 'x',
+    addressLine: null,
+    city: null,
+    region: null,
+    country: 'UY',
+    confidence: 1,
+    resultType: 'building',
+    suburb: null,
+    kind: 'ADDRESS' as const,
+    precision: 'EXACT' as const,
+  };
+
+  it('una esquina se busca por las dos calles (2 créditos) y queda aproximada', async () => {
+    const search = jest.fn();
+    const searchStreet = jest
+      .fn()
+      .mockResolvedValueOnce([{ lat: -34.9206, lng: -56.1599 }])
+      .mockResolvedValueOnce([{ lat: -34.9207, lng: -56.1598 }]);
+    const service = new GeocodingService({
+      name: 'geoapify',
+      search,
+      searchStreet,
+    });
+    const res = await service.search(
+      'Rambla Gandhi y Ellauri, Montevideo',
+      'UY',
+    );
+    expect(search).not.toHaveBeenCalled();
+    expect(searchStreet).toHaveBeenCalledWith(
+      'Rambla Gandhi, Montevideo',
+      'UY',
+      undefined,
+    );
+    expect(searchStreet).toHaveBeenCalledWith(
+      'Ellauri, Montevideo',
+      'UY',
+      undefined,
+    );
+    expect(res.results).toEqual([
+      expect.objectContaining({
+        kind: 'INTERSECTION',
+        precision: 'APPROXIMATE',
+        label: 'Rambla Gandhi y Ellauri, Montevideo',
+      }),
+    ]);
+    expect(service.usage().usedToday).toBe(2);
+  });
+
+  it('si las calles no se tocan, avisa que no se resolvió (y no devuelve el centro)', async () => {
+    const searchStreet = jest
+      .fn()
+      .mockResolvedValueOnce([{ lat: -34.92178, lng: -56.15048 }])
+      .mockResolvedValueOnce([{ lat: -34.90901, lng: -56.15039 }]);
+    const service = new GeocodingService({
+      name: 'geoapify',
+      search: jest.fn(),
+      searchStreet,
+    });
+    const res = await service.search('Rambla Gandhi & Ellauri', 'UY');
+    expect(res).toMatchObject({ results: [], intersectionUnresolved: true });
+  });
+
+  it('un proveedor sin búsqueda de calles no intenta adivinar esquinas', async () => {
+    const search = jest
+      .fn()
+      .mockResolvedValue([{ ...base, lat: -34.83, lng: -56.16 }]);
+    const service = new GeocodingService({ name: 'nominatim', search });
+    const res = await service.search('Ellauri esq. Gandhi', 'UY');
+    expect(search).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ results: [], intersectionUnresolved: true });
+  });
+
+  it('una esquina cuenta doble para el tope diario', async () => {
+    process.env.COMMERCE_GEOCODER_DAILY_LIMIT = '1';
+    const searchStreet = jest.fn().mockResolvedValue([]);
+    const service = new GeocodingService({
+      name: 'geoapify',
+      search: jest.fn(),
+      searchStreet,
+    });
+    const res = await service.search('Ellauri y Gandhi', 'UY');
+    expect(searchStreet).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ limitReached: true });
+    delete process.env.COMMERCE_GEOCODER_DAILY_LIMIT;
   });
 });

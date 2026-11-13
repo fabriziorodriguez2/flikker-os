@@ -32,6 +32,7 @@ import {
   ReorderZonesDto,
   SaveNeighborhoodZonesDto,
   SetDeliveryCityDto,
+  AddressCoverageDto,
   SubdomainQueryDto,
   UpdateDeliveryModesDto,
   UpdateOperationDto,
@@ -190,6 +191,17 @@ export class CommerceSetupController {
     @Query() query: GeocodeQueryDto,
   ) {
     const businessId = req.currentBusinessId!;
+    this.checkGeocodeRate(businessId);
+    const { country, near } = await this.searchContext(businessId);
+    const search = await this.geocoding.search(query.q, country, near);
+    return {
+      ...search,
+      results: this.setup.annotateGeocodeResults(search.results),
+    };
+  }
+
+  /** Tope por negocio y minuto (las búsquedas cuestan créditos). */
+  private checkGeocodeRate(businessId: string) {
     const now = Date.now();
     const recent = (this.geocodeCalls.get(businessId) ?? []).filter(
       (t) => now - t < 60_000,
@@ -202,7 +214,10 @@ export class CommerceSetupController {
     }
     recent.push(now);
     this.geocodeCalls.set(businessId, recent);
+  }
 
+  /** País (filtro) y ubicación del local (sesgo de cercanía). */
+  private async searchContext(businessId: string) {
     const store = await this.prisma.commerceStore.findUnique({
       where: { businessId },
       select: { country: true, latitude: true, longitude: true },
@@ -211,16 +226,34 @@ export class CommerceSetupController {
       where: { id: businessId },
       select: { country: true },
     });
-    const country = store?.country ?? business?.country ?? null;
-    // Sesgo de cercanía al local: "Brasil 2800" encuentra la de su ciudad.
-    const near =
-      store?.latitude != null && store?.longitude != null
-        ? { lat: store.latitude, lng: store.longitude }
-        : null;
-    return this.geocoding.search(
-      query.q,
-      country && /^[A-Z]{2}$/.test(country) ? country : null,
-      near,
+    const raw = store?.country ?? business?.country ?? null;
+    return {
+      country: raw && /^[A-Z]{2}$/.test(raw) ? raw : null,
+      near:
+        store?.latitude != null && store?.longitude != null
+          ? { lat: store.latitude, lng: store.longitude }
+          : null,
+    };
+  }
+
+  /**
+   * ¿Llega el delivery a esta dirección? Mismo flujo que usará el checkout:
+   * busca, valida precisión y barrio, y recién ahí decide la cobertura.
+   */
+  @Post('coverage/address')
+  @HttpCode(200)
+  async addressCoverage(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: AddressCoverageDto,
+  ) {
+    const businessId = req.currentBusinessId!;
+    this.checkGeocodeRate(businessId);
+    const { country, near } = await this.searchContext(businessId);
+    const search = await this.geocoding.search(dto.q, country, near);
+    return this.setup.resolveAddressCoverage(
+      businessId,
+      search,
+      dto.orderAmount,
     );
   }
 }

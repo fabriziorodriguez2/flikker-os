@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { MapPin, Search } from "lucide-react";
+import { MapPin, Search, TriangleAlert } from "lucide-react";
 import Button from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { commerceRequest } from "./setup-api";
@@ -14,6 +14,41 @@ export interface GeocodeResult {
   city: string | null;
   region: string | null;
   country: string | null;
+  /** EXACT: se usa tal cual. APPROXIMATE: hay que confirmar o ajustar el pin. */
+  precision?: "EXACT" | "APPROXIMATE";
+  kind?: "ADDRESS" | "INTERSECTION";
+  /** Barrio oficial donde cae el punto (si la ciudad tiene barrios cargados). */
+  neighborhood?: { id: string; name: string } | null;
+  /** false = el barrio que informa el proveedor no coincide con el oficial. */
+  neighborhoodConsistent?: boolean;
+}
+
+/** ¿Este resultado se puede usar sin que la persona confirme el pin? */
+export function needsConfirmation(result: GeocodeResult): boolean {
+  return result.precision !== "EXACT" || result.neighborhoodConsistent === false;
+}
+
+/** Texto corto de calidad para cada resultado. */
+export function qualityLabel(result: GeocodeResult): string {
+  if (result.kind === "INTERSECTION") return "Esquina aproximada: confirmá el pin";
+  if (result.neighborhoodConsistent === false) return "El barrio no coincide: revisá el pin";
+  return result.precision === "EXACT" ? "Dirección exacta" : "Aproximada: confirmá el pin";
+}
+
+/** Mensaje cuando la búsqueda no dio nada usable. */
+export function emptySearchMessage(flags: {
+  provider: string;
+  limitReached?: boolean;
+  unavailable?: boolean;
+  intersectionUnresolved?: boolean;
+}): string {
+  if (flags.provider === "none") return "La búsqueda de direcciones no está disponible. Marcá el punto tocando el mapa.";
+  if (flags.limitReached) return "La búsqueda de direcciones llegó a su límite por hoy. Marcá el punto tocando el mapa.";
+  if (flags.unavailable) return "No pudimos buscar ahora. Probá de nuevo o marcá el punto en el mapa.";
+  if (flags.intersectionUnresolved) {
+    return "No pudimos ubicar esa esquina con precisión. Marcala tocando el mapa, o buscá una dirección con número de puerta.";
+  }
+  return "No encontramos una dirección precisa. Agregá el número de puerta, o marcá el punto en el mapa.";
 }
 
 /**
@@ -52,19 +87,12 @@ export default function AddressSearch({
         results: GeocodeResult[];
         unavailable?: boolean;
         limitReached?: boolean;
+        intersectionUnresolved?: boolean;
         attribution?: string | null;
       }>(`/geocode?q=${encodeURIComponent(q)}`);
       setResults(data.results);
       setAttribution(data.attribution ?? null);
-      if (data.provider === "none") {
-        setMessage("La búsqueda de direcciones no está disponible. Marcá tu local tocando el mapa.");
-      } else if (data.limitReached) {
-        setMessage("La búsqueda de direcciones llegó a su límite por hoy. Marcá el punto tocando el mapa.");
-      } else if (data.unavailable) {
-        setMessage("No pudimos buscar ahora. Probá de nuevo o marcá el punto en el mapa.");
-      } else if (data.results.length === 0) {
-        setMessage("No encontramos esa dirección. Probá agregando la ciudad, o marcá el punto en el mapa.");
-      }
+      if (data.provider === "none" || data.results.length === 0) setMessage(emptySearchMessage(data));
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : "No pudimos buscar.");
     } finally {
@@ -119,7 +147,16 @@ export default function AddressSearch({
                 className="flex w-full items-start gap-2 rounded-[var(--panel-radius-control)] border border-[color:var(--panel-border)] bg-[color:var(--panel-surface)] px-3 py-2 text-left text-sm text-[color:var(--panel-text)] hover:border-[color:var(--panel-accent)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[color:var(--panel-focus-ring)]"
               >
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--panel-accent)]" aria-hidden="true" />
-                <span className="min-w-0">{result.label}</span>
+                <span className="min-w-0">
+                  <span className="block">{result.label}</span>
+                  <span
+                    className={`mt-0.5 flex items-center gap-1 text-xs ${needsConfirmation(result) ? "text-[color:var(--panel-warning-text)]" : "text-[color:var(--panel-text-muted)]"}`}
+                  >
+                    {needsConfirmation(result) ? <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" /> : null}
+                    {qualityLabel(result)}
+                    {result.neighborhood ? ` · ${result.neighborhood.name}` : ""}
+                  </span>
+                </span>
               </button>
             </li>
           ))}

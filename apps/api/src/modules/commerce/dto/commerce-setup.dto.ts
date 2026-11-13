@@ -55,6 +55,18 @@ export class UpdateStoreIdentityDto {
   country?: string;
   @IsOptional() @IsLatitude() latitude?: number;
   @IsOptional() @IsLongitude() longitude?: number;
+  /**
+   * De dónde sale el pin. GEOCODE_APPROXIMATE deja la ubicación pendiente de
+   * confirmar; GEOCODE_EXACT, MANUAL_PIN y CONFIRMED la dan por confirmada.
+   * Sin valor, mover el pin cuenta como manual (clientes viejos).
+   */
+  @IsOptional()
+  @IsIn(['GEOCODE_EXACT', 'GEOCODE_APPROXIMATE', 'MANUAL_PIN', 'CONFIRMED'])
+  locationSource?:
+    | 'GEOCODE_EXACT'
+    | 'GEOCODE_APPROXIMATE'
+    | 'MANUAL_PIN'
+    | 'CONFIRMED';
   @IsOptional()
   @Matches(/^[A-Z]{3}$/, {
     message: 'La moneda va con su código de tres letras (UYU).',
@@ -189,4 +201,14 @@ export class SaveNeighborhoodZonesDto {
 /** Ciudad donde entrega. null = otra ciudad, todavía sin barrios cargados. */
 export class SetDeliveryCityDto {
   @IsOptional() @IsString() @MaxLength(40) cityId!: string | null;
+}
+
+/** Cobertura a partir del texto de una dirección (lo que hará el checkout). */
+export class AddressCoverageDto {
+  @IsString() @MinLength(3) @MaxLength(200) q!: string;
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(10_000_000)
+  orderAmount?: number;
 }

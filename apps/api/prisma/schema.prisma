@@ -4312,6 +4312,9 @@ model CommerceStore {
   country                String?
   latitude               Float?
   longitude              Float?
+  /// El dueño confirmó el pin (búsqueda exacta, pin arrastrado o "Confirmar").
+  /// Null con coordenadas = ubicación aproximada pendiente de confirmar.
+  locationConfirmedAt    DateTime?       @map("location_confirmed_at")
   currency               String?
   timezone               String?
   /// Reservado, en minúsculas. La tienda pública llega en C2.

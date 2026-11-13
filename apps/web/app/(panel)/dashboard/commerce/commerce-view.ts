@@ -82,6 +82,8 @@ export interface CommerceStoreFields {
   country: string | null;
   latitude: number | null;
   longitude: number | null;
+  /** Null con coordenadas = ubicación aproximada pendiente de confirmar. */
+  locationConfirmedAt?: string | null;
   currency: string | null;
   timezone: string | null;
   subdomain: string | null;
