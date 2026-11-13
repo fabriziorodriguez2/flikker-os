@@ -89,6 +89,88 @@ Es la única dirección incorrecta, y hoy el dueño ya la corrige con el pin. Pe
 
 ---
 
+## Estado de implementación
+
+### C2.0 — Geocodificación (hecho, commit `8428283`)
+
+- **Clasificación de resultados** (`geo/geocode-quality.ts`):
+  - se descartan los de ciudad, departamento, país, barrio o código postal, y los de confianza < 0,6;
+  - **EXACT**: edificio o lugar con confianza ≥ 0,95, o calle con número;
+  - el resto es **APPROXIMATE**;
+  - Google y Nominatim nunca son EXACT.
+- **Esquinas** ("y", "&", "and", "esq.", "esquina", "/"):
+  - Geoapify no las resuelve como texto (devuelve el centro de Montevideo).
+  - Se buscan las dos calles por tipo calle y se acepta la esquina solo si se tocan (≤ 120 m). Si no, `intersectionUnresolved` y se marca a mano.
+  - **Nunca se devuelve el centro de la ciudad.**
+  - Una esquina cuesta 2 créditos.
+- **Barrio:** cada resultado trae el barrio oficial donde cae el punto y si coincide con el del proveedor.
+- **Pin del local:** `commerce_stores.location_confirmed_at` (migración `20261122090000`). Un resultado aproximado queda pendiente y el paso 1 no se completa hasta confirmar o mover el pin.
+- **`POST /commerce/coverage/address`** (el flujo del checkout): decide la cobertura solo con un resultado EXACT y coherente con el barrio. Si no, responde `NEEDS_CONFIRMATION`, `INTERSECTION_UNRESOLVED` o `NOT_FOUND`.
+- **Verificado con la clave real:** "Av. Brasil 2800" vuelve como APPROXIMATE (confianza 0,75) y "Rambla Gandhi y Ellauri" como esquina no resuelta. Usó 3 créditos.
+
+### C2.1 — Fotos (hecho, commit `d4e3f10`)
+
+Implementado como se describe en §3, con estos ajustes:
+
+- **Sin SDK de Supabase:** API REST (`storage/supabase-object-storage.ts`), una dependencia menos.
+- **Adaptador local** (`storage/local-object-storage.ts`) para desarrollo y tests, con URLs firmadas HMAC.
+- **Las URLs firmadas de subida de Supabase duran 2 h y no se pueden acortar.** El vencimiento corto lo aplica Flikker: `uploadExpiresAt` (10 min por defecto). Fuera de plazo se rechaza y se borra.
+- **Dueños de fotos enchufables** (`media/media-owners.ts`): hoy logo y portada de la tienda; C2.2 suma productos.
+- **Procesamiento:** síncrono en `complete`, con 2 imágenes en paralelo como máximo por proceso, tope de 40 MP y timeout de 20 s. La limpieza corre cada hora con BullMQ cuando hay Redis.
+- **Los 4 logos existentes no se migran** (tarea aparte). `logoMediaId` y `coverMediaId` no se agregaron todavía: la asociación usa `ownerType` y `ownerId`.
+- **Verificado en Docker:** la imagen de producción (`node:22-slim`), construida desde `git archive`, ejecuta el procesamiento compilado (ver "Integración de Sharp en Docker").
+
+### Límites y costos configurables (API)
+
+| Variable | Default | Para qué |
+|---|---|---|
+| `COMMERCE_MEDIA_MAX_UPLOAD_BYTES` | 10 MB | Tamaño máximo por archivo |
+| `COMMERCE_MEDIA_MAX_PER_BUSINESS` | 500 | Fotos vivas por negocio |
+| `COMMERCE_MEDIA_MAX_STORED_BYTES_PER_BUSINESS` | 150 MB | Espacio por negocio (todas las versiones) |
+| `COMMERCE_MEDIA_MAX_PENDING_PER_BUSINESS` | 20 | Subidas simultáneas |
+| `COMMERCE_MEDIA_UPLOAD_TTL_SECONDS` | 600 | Vencimiento del permiso de subida |
+| `COMMERCE_MEDIA_SIGNED_READ_TTL_SECONDS` | 600 | Vida de las URLs privadas (panel, vista previa) |
+| `COMMERCE_MEDIA_PUBLIC_CACHE_SECONDS` | 31536000 | Caché de fotos públicas (URL nueva al reemplazar) |
+| `COMMERCE_MEDIA_UNATTACHED_TTL_HOURS` | 24 | Fotos sin asociar se descartan |
+| `COMMERCE_MEDIA_PURGE_GRACE_DAYS` | 30 | Archivos de fotos borradas se conservan |
+| `COMMERCE_MEDIA_MAX_PROCESSING_ATTEMPTS` | 3 | Reintentos ante errores del proveedor |
+| `COMMERCE_MEDIA_CLEANUP_CRON` | `17 * * * *` | Frecuencia de la limpieza |
+| `COMMERCE_GEOCODER_DAILY_LIMIT` | 2.500 | Tope diario de búsquedas (una esquina = 2) |
+
+**Costo estimado en Supabase Free:** una foto procesada pesa unos 100-250 KB entre las 4 versiones (el original se borra). Con los defaults, un negocio usa como máximo 150 MB, y los 1 GB del plan alcanzan para unos 6 negocios en el tope. Antes de abrir a más comercios o publicar tiendas, conviene pasar a Pro o bajar `COMMERCE_MEDIA_MAX_STORED_BYTES_PER_BUSINESS`.
+
+### Variables de entorno para Supabase Storage (desarrollo)
+
+Se configuran **localmente en `apps/api/.env`**, que no se commitea. Nunca van en la web ni en el chat:
+
+```
+COMMERCE_STORAGE_PROVIDER=supabase
+SUPABASE_URL=https://<proyecto-de-desarrollo>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=<service role key del proyecto de desarrollo>
+SUPABASE_STORAGE_ENVIRONMENT=development
+# opcionales
+COMMERCE_STORAGE_PRIVATE_BUCKET=commerce-private
+COMMERCE_STORAGE_PUBLIC_BUCKET=commerce-public
+```
+
+Después, una sola vez: `node apps/api/scripts/storage-setup.cjs`, con esas variables, para crear los buckets.
+
+Sin estas variables, desarrollo usa el disco local:
+- `COMMERCE_STORAGE_PROVIDER=local` (o sin definir);
+- `COMMERCE_STORAGE_LOCAL_DIR` (por defecto `apps/api/.storage-local`, ignorado por git);
+- `COMMERCE_STORAGE_LOCAL_SECRET` (si falta, usa `JWT_SECRET`).
+
+En producción, sin configuración explícita, el almacenamiento queda desactivado.
+
+### Integración de Sharp en Docker
+
+```
+git archive --format=tar HEAD | docker build -t flikker-api-check -
+docker run --rm -i --entrypoint node flikker-api-check - < apps/api/scripts/sharp-docker-check.cjs
+```
+
+Se construye desde `git archive` porque `.dockerignore` excluye solo el `.env` de la raíz, no `apps/api/.env` (ver riesgos).
+
 ## 1. Qué se reutiliza de C1
 
 | De C1 | Uso en C2 |
@@ -316,6 +398,9 @@ Los buckets **no son migraciones de Prisma**. Se crean con un script idempotente
 | **C2.5 Personalización y temas** | `themeSettings`, página Diseño, registro de temas | Contraste, validación, contrato de temas, accesibilidad |
 
 ## 9. Riesgos
+
+- **`.dockerignore` no excluye `apps/api/.env`:** un `docker build .` local copiaría esas credenciales a una capa intermedia. Railway construye desde git (sin `.env`), así que hoy no afecta a producción. Propuesta: cambiar `.env` por `**/.env*` en `.dockerignore` (no lo toqué: pide tu OK porque cambia el build de producción).
+- **Topes y caché por proceso:** los de geocodificación y el semáforo de sharp son por instancia; con varias réplicas se multiplican.
 
 - **Supabase Free:**
   - 1 GB y 5 GB de egress.
