@@ -16,6 +16,8 @@ import {
  */
 export class SupabaseObjectStorage implements ObjectStorage {
   readonly name = 'supabase' as const;
+  /** Documentado por Supabase: "They are valid for 2 hours." */
+  readonly signedUploadValiditySeconds = 2 * 60 * 60;
   private readonly base: string;
 
   constructor(

@@ -62,6 +62,8 @@ class FakeJwtGuard implements CanActivate {
 /** Disco local con fallas a pedido, para probar reintentos e idempotencia. */
 class FlakyStorage extends LocalObjectStorage {
   failPuts = 0;
+  /** Como Supabase: la URL firmada sigue sirviendo 2 h en el proveedor. */
+  readonly signedUploadValiditySeconds: number | null = 2 * 60 * 60;
   put(...a: Parameters<ObjectStorage['put']>) {
     if (this.failPuts > 0) {
       this.failPuts--;
@@ -781,6 +783,59 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
     ).toBe('REJECTED');
     const second = await media.cleanup(future);
     expect(second).toMatchObject({ failed: 0 });
+  });
+
+  it('subida tardía (URL del proveedor todavía válida): nunca se procesa, asocia ni publica, y se limpia', async () => {
+    const ctx = await store('late');
+    const product = `prod-${ctx.biz}`;
+    products.set(product, ctx.biz);
+    publishable.add(product);
+    const res = await http()
+      .post('/commerce/media/uploads')
+      .set(as(ctx.owner, ctx.biz))
+      .send({ contentType: 'image/jpeg', sizeBytes: jpeg.length })
+      .expect(201);
+    const id = res.body.mediaId as string;
+    // Flikker la da por vencida y la limpieza la rechaza.
+    await prisma.commerceMedia.update({
+      where: { id },
+      data: { uploadExpiresAt: new Date(Date.now() - 120_000) },
+    });
+    const first = await media.cleanup(new Date());
+    expect(first.expired).toBeGreaterThanOrEqual(1);
+    // El archivo llega igual, con la URL del proveedor (2 h de validez real).
+    const row = await prisma.commerceMedia.findUniqueOrThrow({ where: { id } });
+    await flaky.put('commerce-private', row.quarantinePath, jpeg, {
+      contentType: 'image/jpeg',
+    });
+    expect(files(`commerce-private/quarantine/${ctx.biz}/${id}`)).toHaveLength(
+      1,
+    );
+    // Nunca se procesa ni se asocia ni se publica.
+    const done = await http()
+      .post(`/commerce/media/${id}/complete`)
+      .set(as(ctx.owner, ctx.biz))
+      .expect(200);
+    expect(done.body).toMatchObject({
+      status: 'REJECTED',
+      rejectionCode: 'EXPIRED',
+      urls: null,
+    });
+    await http()
+      .post(`/commerce/media/${id}/attach`)
+      .set(as(ctx.owner, ctx.biz))
+      .send({ ownerType: 'PRODUCT', ownerId: product })
+      .expect(409);
+    await http()
+      .post(`/commerce/media/${id}/publish`)
+      .set(as(ctx.owner, ctx.biz))
+      .expect(409);
+    expect(files(`commerce-private/media/${ctx.biz}`)).toEqual([]);
+    expect(files(`commerce-public/media/${ctx.biz}`)).toEqual([]);
+    // La limpieza siguiente lo borra (barrido tardío dentro de la ventana).
+    const second = await media.cleanup(new Date());
+    expect(second.lateSwept).toBeGreaterThanOrEqual(1);
+    expect(files(`commerce-private/quarantine/${ctx.biz}/${id}`)).toEqual([]);
   });
 
   it('sin Commerce activo no se sube nada', async () => {

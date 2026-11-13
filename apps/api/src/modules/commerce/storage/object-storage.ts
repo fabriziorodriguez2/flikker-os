@@ -30,6 +30,13 @@ export interface ObjectStorage {
   readonly name: 'supabase' | 'local' | 'disabled';
   readonly privateBucket: string;
   readonly publicBucket: string;
+  /**
+   * Cuánto vale de verdad una URL firmada de subida EN EL PROVEEDOR, aunque
+   * Flikker la dé por vencida antes (Supabase: 2 h, no configurable ni
+   * revocable). Durante esa ventana, la limpieza vuelve a borrar la
+   * cuarentena de subidas rechazadas por si llega un archivo tardío.
+   */
+  readonly signedUploadValiditySeconds: number | null;
 
   createSignedUpload(
     bucket: string,
@@ -79,6 +86,7 @@ export class StorageError extends Error {
  */
 export class DisabledObjectStorage implements ObjectStorage {
   readonly name = 'disabled' as const;
+  readonly signedUploadValiditySeconds: number | null = null;
   readonly privateBucket = '';
   readonly publicBucket = '';
   constructor(readonly reason: string) {}

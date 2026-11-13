@@ -17,6 +17,8 @@ import {
  */
 export class LocalObjectStorage implements ObjectStorage {
   readonly name = 'local' as const;
+  /** El token local vence cuando Flikker dice (sin ventana extra). */
+  readonly signedUploadValiditySeconds: number | null = null;
 
   constructor(
     private readonly rootDir: string,

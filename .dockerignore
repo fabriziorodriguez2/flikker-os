@@ -1,8 +1,23 @@
 node_modules
+**/node_modules
 dist
 .next
 build
-.env
-.env.local
 *.log
 .git
+
+# Secretos: nunca en el contexto de construcción, en ninguna carpeta.
+**/.env
+**/.env.*
+# Los ejemplos documentan la configuración y no tienen secretos.
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*secret*.json
+**/*credentials*.json
+**/service-account*.json
+
+# Datos locales de desarrollo
+**/.storage-local

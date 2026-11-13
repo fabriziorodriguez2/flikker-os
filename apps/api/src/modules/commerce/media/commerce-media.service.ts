@@ -621,6 +621,7 @@ export class CommerceMediaService {
   async cleanup(now = new Date(), batch = 100) {
     const result = {
       expired: 0,
+      lateSwept: 0,
       unstuck: 0,
       orphaned: 0,
       purged: 0,
@@ -648,6 +649,35 @@ export class CommerceMediaService {
           },
         });
         result.expired++;
+      } catch {
+        result.failed++;
+      }
+    }
+
+    // Barrido tardío: una URL firmada del proveedor puede seguir sirviendo
+    // después de que Flikker rechazó la subida (Supabase: 2 h). Si alguien
+    // sube igual, ese archivo nunca se procesa ni se asocia (la foto está
+    // REJECTED); acá se borra mientras dure la ventana del proveedor.
+    const window =
+      Math.max(
+        this.storage.signedUploadValiditySeconds ?? 0,
+        this.limits.uploadTtlSeconds,
+      ) + 3600;
+    const recentRejected = await this.prisma.commerceMedia.findMany({
+      where: {
+        status: CommerceMediaStatus.REJECTED,
+        createdAt: { gte: new Date(now.getTime() - window * 1000) },
+      },
+      select: { id: true, quarantinePath: true },
+      take: batch * 5,
+    });
+    if (recentRejected.length > 0) {
+      try {
+        await this.storage.remove(
+          this.storage.privateBucket,
+          recentRejected.map((m) => m.quarantinePath),
+        );
+        result.lateSwept = recentRejected.length;
       } catch {
         result.failed++;
       }

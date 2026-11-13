@@ -193,6 +193,11 @@ describe('Supabase Storage (API REST, sin red real)', () => {
       impl,
     );
 
+  it('declara la validez real de sus URLs de subida (2 h, documentado por Supabase)', () => {
+    const { impl } = fakeFetch(() => new Response('{}'));
+    expect(make(impl).signedUploadValiditySeconds).toBe(7200);
+  });
+
   it('pide la URL firmada de subida con la clave solo en el backend', async () => {
     const { calls, impl } = fakeFetch(
       () =>
