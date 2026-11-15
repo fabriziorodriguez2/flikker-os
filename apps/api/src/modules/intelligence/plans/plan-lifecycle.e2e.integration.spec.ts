@@ -550,11 +550,12 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
     async function runPlan(
       businessId: string,
       over: Parameters<typeof submitOnePlan>[1],
+      lapsed = 20,
     ) {
       provider.script = (_req, round) =>
         round % 2 === 1
           ? [call('plan_history', {}), done()]
-          : [submitOnePlan(20, over), done()];
+          : [submitOnePlan(lapsed, over), done()];
       provider.requests.length = 0;
       const { run } = await planner.run(businessId, {
         trigger: 'MANUAL',
@@ -586,11 +587,31 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
         title: 'Plan A',
         maxRecipients: 10,
       });
-      const b = await runPlan(businessId, {
-        title: 'Plan B',
-        rule: JSON.stringify({ field: 'visitCount', op: 'gte', value: 1 }),
-        maxRecipients: 10,
+      // Un destinatario de A que B no puede alcanzar: sin él, a veces B
+      // contactaba a todos los pendientes de A, nadie quedaba elegible al
+      // reanudar y el presupuesto no se llegaba a evaluar (test intermitente).
+      // Una segunda visita vieja lo saca del segmento de B (hasta 1 visita).
+      const reserved = (await assignmentsOf(a.experiment!.id)).find(
+        (x) => x.status === 'PENDING' && x.variant.strategyType !== 'CONTROL',
+      )!;
+      await prisma.visit.create({
+        data: {
+          businessId,
+          customerId: reserved.customerId,
+          occurredAt: ago(40),
+          visitDayKey: ago(40).toISOString().slice(0, 10),
+          verificationType: 'persistent_session',
+        },
       });
+      const b = await runPlan(
+        businessId,
+        {
+          title: 'Plan B',
+          rule: JSON.stringify({ field: 'visitCount', op: 'lte', value: 1 }),
+          maxRecipients: 10,
+        },
+        19, // la evidencia ya cuenta 19 de una sola visita
+      );
 
       // Un mensaje de A ya encolado (creado, sin despachar) antes de pausar.
       const [firstA] = (await assignmentsOf(a.experiment!.id)).filter(
@@ -598,6 +619,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
       );
       let queued: string | null = null;
       for (const x of await assignmentsOf(a.experiment!.id)) {
+        if (x.id === reserved.id) continue;
         const outcome = await send.processAssignment(x.id, NOW);
         if (outcome.status === 'sent') {
           queued = outcome.messageId;
