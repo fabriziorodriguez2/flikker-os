@@ -25,6 +25,9 @@ import {
   type Selection,
 } from './pricing';
 
+/** "40.00" → "40,00", como lo lee el dueño. */
+const uy = (amount: string) => amount.replace('.', ',');
+
 const CONCURRENT_EDIT =
   'Alguien más modificó esto mientras lo editabas. Recargá para ver los cambios.';
 
@@ -557,7 +560,7 @@ export class CommerceModifiersService {
       const before = byId.get(o.id)!;
       if (moneyString(before.priceDelta) !== o.priceDelta) {
         changes.push(
-          `"${o.name}" pasa de ${moneyString(before.priceDelta)} a ${o.priceDelta}.`,
+          `"${o.name}" pasa de ${uy(moneyString(before.priceDelta)!)} a ${uy(o.priceDelta)}.`,
         );
       }
       if (before.enabled !== o.enabled)

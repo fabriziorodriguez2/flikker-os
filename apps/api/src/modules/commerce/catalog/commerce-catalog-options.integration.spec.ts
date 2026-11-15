@@ -622,7 +622,7 @@ describe('Flikker Commerce — variantes y adicionales (C2.3, integration)', () 
     ).toEqual(['Capuchino', 'Latte']);
     expect(impact.changes).toEqual(
       expect.arrayContaining([
-        '"Shot extra" pasa de 30.10 a 35.00.',
+        '"Shot extra" pasa de 30,10 a 35,00.',
         '"Canela" deja de ofrecerse.',
         'Nueva opción "Miel".',
         'Se quita "Caramelo".',
