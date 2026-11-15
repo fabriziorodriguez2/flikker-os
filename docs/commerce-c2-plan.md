@@ -136,6 +136,26 @@ Implementado como se describe en §3, con estos ajustes:
 - **Panel:** Commerce → Productos y Categorías (`/dashboard/commerce/productos`, `/categorias`).
 - **Para C3 (pedidos):** cada línea de pedido tiene que guardar una copia (nombre, precio, moneda, variante y adicionales elegidos) y referenciar el producto con `onDelete: SetNull` o `Restrict`. Nunca leer el precio del producto al mostrar un pedido viejo.
 
+### C2.3 — Variantes y adicionales (hecho, commits , , , )
+
+- **Modelo** (migración aditiva ):
+  - ;
+  - : hoy un eje por producto; la tabla admite varios para combinarlos más adelante;
+  - : precio final propio, SKU opcional (único entre las variantes vivas de la tienda), stock independiente, "se ofrece", "agotada hoy", orden, versión y archivado. El nombre es único dentro del producto, incluidas las archivadas;
+  -  y : grupos reutilizables por tienda, selección única o múltiple, mínimo y máximo, y precio adicional exacto (0 o más);
+  - : qué grupos usa cada producto y en qué orden.
+- **Nunca se destruye nada:**
+  - activar variantes conserva el precio y el stock del producto, y desactivarlas los vuelve a usar; las variantes quedan guardadas;
+  - quitar una opción la archiva y conserva su ID; un grupo usado no se puede borrar (), solo archivar;
+  - un grupo compartido muestra a qué productos afecta. Si el cambio toca precios, disponibilidad o reglas y lo usan 2 o más productos, hay que confirmarlo (, luego  con ).
+- **Precio:**  es puro y usa Decimal: precio base o de la variante + adicionales, valida mínimo y máximo, duplicados, opciones agotadas y grupos imposibles.  lo expone.
+  - El resultado trae : producto, variante, opciones, precios unitarios y total, moneda.
+  - **C3 tiene que guardar ese snapshot en cada línea y recalcularlo en el backend al confirmar**, nunca aceptar un total del navegador.
+- **Disponibilidad:**
+  - con variantes, el stock del producto no cuenta y hace falta al menos una variante vendible;
+  - un grupo obligatorio sin opciones suficientes disponibles deja el producto agotado y aparece como aviso en el panel.
+- **Panel:** variantes y adicionales en la edición del producto, sin tocar la alta rápida; página Commerce → Adicionales; vista previa interactiva con el precio calculado en el backend.
+
 ### Límites y costos configurables (API)
 
 | Variable | Default | Para qué |
@@ -155,6 +175,10 @@ Implementado como se describe en §3, con estos ajustes:
 | `COMMERCE_MAX_PRODUCTS_PER_STORE` | 1.000 | Productos no archivados por tienda |
 | `COMMERCE_MAX_CATEGORIES_PER_STORE` | 100 | Categorías no archivadas por tienda |
 | `COMMERCE_MAX_PHOTOS_PER_PRODUCT` | 8 | Fotos por producto (nunca más de 8) |
+| `COMMERCE_MAX_VARIANTS_PER_PRODUCT` | 20 | Variantes vivas por producto |
+| `COMMERCE_MAX_MODIFIER_GROUPS_PER_PRODUCT` | 10 | Grupos de adicionales por producto |
+| `COMMERCE_MAX_OPTIONS_PER_GROUP` | 30 | Opciones por grupo |
+| `COMMERCE_MAX_MODIFIER_GROUPS_PER_STORE` | 200 | Grupos vivos por tienda |
 
 **Costo estimado en Supabase Free:** una foto procesada pesa unos 100-250 KB entre las 4 versiones (el original se borra). Con los defaults, un negocio usa como máximo 150 MB, y los 1 GB del plan alcanzan para unos 6 negocios en el tope. Antes de abrir a más comercios o publicar tiendas, conviene pasar a Pro o bajar `COMMERCE_MEDIA_MAX_STORED_BYTES_PER_BUSINESS`.
 
