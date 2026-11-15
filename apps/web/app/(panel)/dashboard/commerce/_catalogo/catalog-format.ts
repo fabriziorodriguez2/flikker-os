@@ -41,6 +41,13 @@ export interface CatalogProduct {
   canDelete: boolean;
   thumbnailUrl?: string | null;
   photoCount?: number;
+  /** C2.3 */
+  hasVariants?: boolean;
+  variantCount?: number;
+  priceFrom?: string | null;
+  priceTo?: string | null;
+  modifierGroupCount?: number;
+  issues?: string[];
 }
 
 export interface MediaItem {
@@ -54,6 +61,10 @@ export interface MediaItem {
 export interface ProductDetail extends CatalogProduct {
   photos: MediaItem[];
   maxPhotos: number;
+  variantAxis?: { id: string; name: string } | null;
+  variants?: Variant[];
+  modifierGroups?: ModifierGroup[];
+  limits?: { maxVariants: number; maxGroups: number; maxOptions: number };
 }
 
 export interface ProductPage {
@@ -196,3 +207,180 @@ export function photoProblem(file: { type: string; size: number }, maxBytes: num
   if (file.size === 0) return "El archivo está vacío.";
   return null;
 }
+
+// ── C2.3: variantes y adicionales ─────────────────────────────────────
+
+export interface Variant {
+  id: string;
+  name: string;
+  price: string;
+  sku: string | null;
+  enabled: boolean;
+  soldOutToday: boolean;
+  trackStock: boolean;
+  stockQuantity: number | null;
+  available: boolean;
+  position: number;
+  version: number;
+  archived: boolean;
+}
+
+export interface ModifierOption {
+  id: string;
+  name: string;
+  priceDelta: string;
+  enabled: boolean;
+  soldOutToday: boolean;
+  available: boolean;
+  position: number;
+}
+
+export interface ModifierGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  multiple: boolean;
+  minSelect: number;
+  maxSelect: number;
+  required: boolean;
+  rule: string;
+  position: number;
+  version: number;
+  archived: boolean;
+  options: ModifierOption[];
+  issue: string | null;
+  usedByCount?: number;
+  usedBy?: { id: string; name: string; status: ProductStatus }[];
+}
+
+export interface GroupImpact {
+  sensitive: boolean;
+  changes: string[];
+  affectedProducts: { id: string; name: string; status: string }[];
+  requiresConfirmation: boolean;
+}
+
+export interface QuoteError {
+  code: string;
+  message: string;
+  groupId?: string;
+  optionId?: string;
+}
+
+export interface Quote {
+  ok: boolean;
+  complete: boolean;
+  available: boolean;
+  currency: string;
+  basePrice: string;
+  optionsTotal: string;
+  unitPrice: string;
+  total: string;
+  errors: QuoteError[];
+}
+
+/** "$ 100" o "$ 100 – $ 160" (con variantes). */
+export function priceLabel(p: Pick<CatalogProduct, "price" | "currency" | "hasVariants" | "priceFrom" | "priceTo">): string {
+  if (p.hasVariants && p.priceFrom) {
+    if (!p.priceTo || p.priceTo === p.priceFrom) return formatMoney(p.priceFrom, p.currency);
+    return `${formatMoney(p.priceFrom, p.currency)} – ${formatMoney(p.priceTo, p.currency)}`;
+  }
+  return formatMoney(p.price, p.currency);
+}
+
+/** Mismo texto que el backend para las reglas de un grupo. */
+export function ruleLabel(g: { minSelect: number; maxSelect: number }): string {
+  if (g.minSelect === g.maxSelect) return g.minSelect === 1 ? "Elegí 1" : `Elegí ${g.minSelect}`;
+  if (g.minSelect === 0) return g.maxSelect === 1 ? "Opcional, hasta 1" : `Opcional, hasta ${g.maxSelect}`;
+  return `Elegí entre ${g.minSelect} y ${g.maxSelect}`;
+}
+
+export interface GroupDraftOption {
+  key: string;
+  id?: string;
+  name: string;
+  priceDelta: string;
+  enabled: boolean;
+}
+
+export interface GroupDraft {
+  name: string;
+  description: string;
+  multiple: boolean;
+  minSelect: number;
+  maxSelect: number;
+  options: GroupDraftOption[];
+}
+
+/** Validación previa de un grupo (el backend valida lo mismo al guardar). */
+export function groupDraftProblem(d: GroupDraft): string | null {
+  if (!d.name.trim()) return "Poné un nombre al grupo.";
+  const options = d.options.filter((o) => o.name.trim() || o.priceDelta.trim());
+  if (options.length === 0) return "Agregá al menos una opción.";
+  for (const o of options) {
+    if (!o.name.trim()) return "Hay una opción sin nombre.";
+    if (normalizePrice(o.priceDelta || "0") === null) return `El precio de "${o.name}" no es válido (0 o más, hasta 2 decimales).`;
+  }
+  const keys = options.map((o) => o.name.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""));
+  if (new Set(keys).size !== keys.length) return "Hay dos opciones con el mismo nombre.";
+  if (!Number.isInteger(d.minSelect) || !Number.isInteger(d.maxSelect) || d.minSelect < 0) return "Mínimo y máximo tienen que ser enteros.";
+  if (!d.multiple && d.maxSelect !== 1) return "Con selección única se elige como máximo 1.";
+  if (d.maxSelect < 1) return "El máximo tiene que ser al menos 1.";
+  if (d.minSelect > d.maxSelect) return "El mínimo no puede ser mayor que el máximo.";
+  if (d.maxSelect > options.length) return `El máximo (${d.maxSelect}) no puede superar la cantidad de opciones (${options.length}).`;
+  return null;
+}
+
+export function groupToDraft(g: ModifierGroup): GroupDraft {
+  return {
+    name: g.name,
+    description: g.description ?? "",
+    multiple: g.multiple,
+    minSelect: g.minSelect,
+    maxSelect: g.maxSelect,
+    options: g.options.map((o) => ({
+      key: o.id,
+      id: o.id,
+      name: o.name,
+      priceDelta: o.priceDelta === "0.00" ? "0" : o.priceDelta.replace(".", ","),
+      enabled: o.enabled,
+    })),
+  };
+}
+
+export function draftToGroupPayload(d: GroupDraft) {
+  return {
+    name: d.name.trim(),
+    description: d.description.trim() || null,
+    multiple: d.multiple,
+    minSelect: d.minSelect,
+    maxSelect: d.multiple ? d.maxSelect : 1,
+    options: d.options
+      .filter((o) => o.name.trim() || o.priceDelta.trim())
+      .map((o) => ({
+        ...(o.id ? { id: o.id } : {}),
+        name: o.name.trim(),
+        priceDelta: normalizePrice(o.priceDelta || "0") ?? o.priceDelta,
+        enabled: o.enabled,
+      })),
+  };
+}
+
+/**
+ * Selección en la vista previa: elegir o soltar una opción respetando el
+ * máximo (en selección única, elegir otra reemplaza la anterior).
+ */
+export function toggleOption(
+  selected: string[],
+  group: Pick<ModifierGroup, "maxSelect" | "options">,
+  optionId: string,
+): string[] {
+  const groupIds = new Set(group.options.map((o) => o.id));
+  if (selected.includes(optionId)) return selected.filter((id) => id !== optionId);
+  const inGroup = selected.filter((id) => groupIds.has(id));
+  if (group.maxSelect === 1) return [...selected.filter((id) => !groupIds.has(id)), optionId];
+  if (inGroup.length >= group.maxSelect) return selected;
+  return [...selected, optionId];
+}
+
+export const AXIS_SUGGESTIONS = ["Tamaño", "Talle", "Presentación", "Sabor"];

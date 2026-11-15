@@ -7,6 +7,7 @@ const TABS = [
   { href: "/dashboard/commerce", label: "Tienda", exact: true },
   { href: "/dashboard/commerce/productos", label: "Productos" },
   { href: "/dashboard/commerce/categorias", label: "Categorías" },
+  { href: "/dashboard/commerce/adicionales", label: "Adicionales" },
 ];
 
 /** Navegación interna de Commerce: tienda, productos y categorías. */

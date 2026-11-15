@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArchiveRestore, ArrowLeft, Copy, ImageOff, LoaderCircle, Trash2 } from "lucide-react";
 import Badge from "@/components/ui/badge";
 import Button from "@/components/ui/button";
@@ -29,6 +29,9 @@ import {
 import ConfirmDialog, { type ConfirmRequest } from "../_catalogo/confirm-dialog";
 import { SELECT_CLASS } from "../_catalogo/select-class";
 import PhotoManager from "./photo-manager";
+import ProductGroups from "./product-groups";
+import VariantsEditor from "./variants-editor";
+import SelectionPreview from "../_catalogo/selection-preview";
 
 /** Alta y edición de un producto. `id === null` → producto nuevo. */
 export default function ProductEditor({ id }: { id: string | null }) {
@@ -51,6 +54,22 @@ export default function ProductEditor({ id }: { id: string | null }) {
   }, []);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [confirming, setConfirming] = useState(false);
+
+  const productRef = useRef<ProductDetail | null>(null);
+  useEffect(() => {
+    productRef.current = product;
+  }, [product]);
+
+  const refresh = useCallback(async () => {
+    if (!id) return;
+    const detail = await commerceRequest<ProductDetail>(`${CATALOG}/products/${id}`);
+    const current = productRef.current;
+    // Lo que el dueño está escribiendo (sin guardar) no se pisa.
+    setDraft((d) =>
+      current && JSON.stringify(productToDraft(current)) === JSON.stringify(d) ? productToDraft(detail) : d,
+    );
+    setProduct(detail);
+  }, [id]);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -116,14 +135,21 @@ export default function ProductEditor({ id }: { id: string | null }) {
 
   async function save() {
     if (!product) return;
-    const found = validateDraft(draft);
+    const found = validateDraft(product.hasVariants ? { ...draft, trackStock: false } : draft);
     setErrors(found);
     if (Object.keys(found).length) return;
     setSaving("save");
     try {
       const updated = await commerceRequest<ProductDetail>(`${CATALOG}/products/${product.id}`, {
         method: "PATCH",
-        body: { version: product.version, ...draftToPayload(draft) },
+        body: (() => {
+          const payload: Record<string, unknown> = { version: product.version, ...draftToPayload(draft) };
+          if (product.hasVariants) {
+            delete payload.trackStock;
+            delete payload.stockQuantity;
+          }
+          return payload;
+        })(),
       });
       setProduct(updated);
       setDraft(productToDraft(updated));
@@ -310,10 +336,15 @@ export default function ProductEditor({ id }: { id: string | null }) {
               </FormField>
               <div className="grid gap-4 sm:grid-cols-2">
                 <FormField
-                  label={`Precio (${product?.currency ?? "moneda de la tienda"})`}
+                  label={
+                    product?.hasVariants
+                      ? `Precio sin variantes (${product.currency})`
+                      : `Precio (${product?.currency ?? "moneda de la tienda"})`
+                  }
                   htmlFor="p-price"
                   required
                   error={errors.price}
+                  hint={product?.hasVariants ? "Mientras haya variantes rige el precio de cada una; este queda guardado." : undefined}
                 >
                   <Input
                     id="p-price"
@@ -401,6 +432,31 @@ export default function ProductEditor({ id }: { id: string | null }) {
             </Card>
           ) : null}
 
+          {product && !archived ? (
+            <>
+              <Card>
+                <div className="mb-3 flex items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[color:var(--panel-text)]">Variantes</h2>
+                  <span className="text-xs text-[color:var(--panel-text-muted)]">Opcional</span>
+                </div>
+                <VariantsEditor product={product} onChanged={refresh} onConfirm={setConfirm} />
+              </Card>
+              <Card>
+                <div className="mb-3 flex items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[color:var(--panel-text)]">Adicionales</h2>
+                  <span className="text-xs text-[color:var(--panel-text-muted)]">Opcional</span>
+                </div>
+                <ProductGroups product={product} onChanged={refresh} />
+              </Card>
+            </>
+          ) : !product ? (
+            <Card variant="muted">
+              <p className="text-sm text-[color:var(--panel-text-secondary)]">
+                ¿Tamaños, sabores o extras? Guardá el producto y después vas a poder agregar variantes y adicionales.
+              </p>
+            </Card>
+          ) : null}
+
           <Card>
             <h2 className="text-sm font-semibold text-[color:var(--panel-text)]">Disponibilidad</h2>
             {product && !archived ? (
@@ -449,6 +505,11 @@ export default function ProductEditor({ id }: { id: string | null }) {
                 ) : null}
               </div>
             ) : null}
+            {product?.hasVariants ? (
+              <p className="mt-3 text-sm text-[color:var(--panel-text-secondary)]">
+                El stock y “agotada hoy” se controlan en cada variante.
+              </p>
+            ) : (
             <fieldset disabled={archived} className="mt-3 grid gap-3">
               <Row title="Controlar stock" description="Opcional. Con 0 unidades se muestra agotado.">
                 <Switch
@@ -470,6 +531,14 @@ export default function ProductEditor({ id }: { id: string | null }) {
                 </FormField>
               ) : null}
             </fieldset>
+            )}
+            {product?.issues?.length ? (
+              <ul className="mt-3 space-y-1 text-sm text-[color:var(--panel-warning-text)]">
+                {product.issues.map((issue) => (
+                  <li key={issue}>• {issue}</li>
+                ))}
+              </ul>
+            ) : null}
           </Card>
         </div>
 
@@ -546,7 +615,11 @@ function Preview({
   const currency = product?.currency ?? "UYU";
   const category = categories.find((c) => c.id === draft.categoryId);
   const soldOut =
-    product?.availability === "SOLD_OUT" || (draft.trackStock && draft.stockQuantity.trim() === "0");
+    product?.availability === "SOLD_OUT" ||
+    (!product?.hasVariants && draft.trackStock && draft.stockQuantity.trim() === "0");
+  const interactive = Boolean(
+    product && ((product.hasVariants && (product.variants ?? []).some((v) => !v.archived)) || (product.modifierGroups ?? []).some((g) => !g.archived)),
+  );
   return (
     <Card padding="none" className="overflow-hidden">
       <div className="relative aspect-[4/3] bg-[color:var(--panel-surface-muted)]">
@@ -574,6 +647,7 @@ function Preview({
         {draft.description.trim() ? (
           <p className="line-clamp-3 text-sm text-[color:var(--panel-text-secondary)]">{draft.description}</p>
         ) : null}
+        {interactive ? null : (
         <p className="flex items-baseline gap-2 pt-1">
           <span className="text-lg font-semibold text-[color:var(--panel-text)]">
             {price ? formatMoney(price, currency) : "—"}
@@ -582,7 +656,13 @@ function Preview({
             <s className="text-sm text-[color:var(--panel-text-muted)]">{formatMoney(before, currency)}</s>
           ) : null}
         </p>
+        )}
       </div>
+      {interactive && product ? (
+        <div className="border-t border-[color:var(--panel-border)]">
+          <SelectionPreview product={product} />
+        </div>
+      ) : null}
       {product && product.status !== "ACTIVE" ? (
         <p className="border-t border-[color:var(--panel-border)] px-4 py-2 text-xs text-[color:var(--panel-text-muted)]">
           Los clientes todavía no lo ven: {product.status === "DRAFT" ? "es un borrador" : "está pausado"}.

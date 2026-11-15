@@ -25,6 +25,7 @@ import { CATALOG, commerceRequest } from "../_catalogo/catalog-api";
 import {
   availabilityBadge,
   formatMoney,
+  priceLabel,
   type CatalogCategory,
   type CatalogProduct,
   type ProductPage,
@@ -400,17 +401,28 @@ function ProductRow({
           {p.name}
         </Link>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[color:var(--panel-text-muted)]">
-          <span className="font-semibold text-[color:var(--panel-text)]">{formatMoney(p.price, p.currency)}</span>
-          {p.compareAtPrice ? <s>{formatMoney(p.compareAtPrice, p.currency)}</s> : null}
+          <span className="font-semibold text-[color:var(--panel-text)]">{priceLabel(p)}</span>
+          {p.compareAtPrice && !p.hasVariants ? <s>{formatMoney(p.compareAtPrice, p.currency)}</s> : null}
           <span aria-hidden="true" className="hidden sm:inline">·</span>
           <span className="max-w-full truncate">{p.category?.name ?? "Sin categoría"}</span>
-          {p.trackStock ? (
+          {p.hasVariants ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{p.variantCount} {p.variantCount === 1 ? "variante" : "variantes"}</span>
+            </>
+          ) : null}
+          {p.trackStock && !p.hasVariants ? (
             <>
               <span aria-hidden="true">·</span>
               <span>Stock {p.stockQuantity}</span>
             </>
           ) : null}
           <Badge tone={badge.tone}>{badge.label}</Badge>
+          {p.issues?.length ? (
+            <span className="text-[color:var(--panel-warning-text)]" title={p.issues.join(" ")}>
+              Revisá la configuración
+            </span>
+          ) : null}
         </div>
       </div>
 
