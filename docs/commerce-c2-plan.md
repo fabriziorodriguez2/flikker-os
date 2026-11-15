@@ -136,20 +136,20 @@ Implementado como se describe en §3, con estos ajustes:
 - **Panel:** Commerce → Productos y Categorías (`/dashboard/commerce/productos`, `/categorias`).
 - **Para C3 (pedidos):** cada línea de pedido tiene que guardar una copia (nombre, precio, moneda, variante y adicionales elegidos) y referenciar el producto con `onDelete: SetNull` o `Restrict`. Nunca leer el precio del producto al mostrar un pedido viejo.
 
-### C2.3 — Variantes y adicionales (hecho, commits , , , )
+### C2.3 — Variantes y adicionales (hecho, commits `ca790b2`, `e6202e2`, `5400ae5`, `6132b00`)
 
-- **Modelo** (migración aditiva ):
-  - ;
-  - : hoy un eje por producto; la tabla admite varios para combinarlos más adelante;
-  - : precio final propio, SKU opcional (único entre las variantes vivas de la tienda), stock independiente, "se ofrece", "agotada hoy", orden, versión y archivado. El nombre es único dentro del producto, incluidas las archivadas;
-  -  y : grupos reutilizables por tienda, selección única o múltiple, mínimo y máximo, y precio adicional exacto (0 o más);
-  - : qué grupos usa cada producto y en qué orden.
+- **Modelo** (migración aditiva `20261201090000_commerce_variants_modifiers`):
+  - `commerce_products.has_variants`;
+  - `commerce_variant_axes`: hoy un eje por producto; la tabla admite varios para combinarlos más adelante;
+  - `commerce_product_variants`: precio final propio, SKU opcional (único entre las variantes vivas de la tienda), stock independiente, "se ofrece", "agotada hoy", orden, versión y archivado. El nombre es único dentro del producto, incluidas las archivadas;
+  - `commerce_modifier_groups` y `commerce_modifier_options`: grupos reutilizables por tienda, selección única o múltiple, mínimo y máximo, y precio adicional exacto (0 o más);
+  - `commerce_product_modifier_groups`: qué grupos usa cada producto y en qué orden.
 - **Nunca se destruye nada:**
   - activar variantes conserva el precio y el stock del producto, y desactivarlas los vuelve a usar; las variantes quedan guardadas;
-  - quitar una opción la archiva y conserva su ID; un grupo usado no se puede borrar (), solo archivar;
-  - un grupo compartido muestra a qué productos afecta. Si el cambio toca precios, disponibilidad o reglas y lo usan 2 o más productos, hay que confirmarlo (, luego  con ).
-- **Precio:**  es puro y usa Decimal: precio base o de la variante + adicionales, valida mínimo y máximo, duplicados, opciones agotadas y grupos imposibles.  lo expone.
-  - El resultado trae : producto, variante, opciones, precios unitarios y total, moneda.
+  - quitar una opción la archiva y conserva su ID; un grupo usado no se puede borrar (`Restrict`), solo archivar;
+  - un grupo compartido muestra a qué productos afecta. Si el cambio toca precios, disponibilidad o reglas y lo usan 2 o más productos, hay que confirmarlo (`POST modifier-groups/:id/preview`, luego `PUT` con `confirmImpact`).
+- **Precio:** `catalog/pricing.ts` → `quoteSelection()` es puro y usa Decimal: precio base o de la variante + adicionales, valida mínimo y máximo, duplicados, opciones agotadas y grupos imposibles. `POST products/:id/quote` lo expone.
+  - El resultado trae `snapshot`: producto, variante, opciones, precios unitarios y total, moneda.
   - **C3 tiene que guardar ese snapshot en cada línea y recalcularlo en el backend al confirmar**, nunca aceptar un total del navegador.
 - **Disponibilidad:**
   - con variantes, el stock del producto no cuenta y hace falta al menos una variante vendible;
