@@ -83,6 +83,28 @@ describe('C2.2 — reglas del catálogo', () => {
     });
   });
 
+  it('con variantes: manda la disponibilidad de las variantes, no el stock propio', () => {
+    const now = new Date('2026-11-13T15:00:00Z');
+    const p = {
+      status: CommerceProductStatus.ACTIVE,
+      soldOutUntil: null,
+      trackStock: true,
+      stockQuantity: 0,
+      hasVariants: true,
+    };
+    expect(availabilityOf(p, now, { anyVariantAvailable: true })).toBe(
+      'AVAILABLE',
+    );
+    expect(availabilityOf(p, now, { anyVariantAvailable: false })).toBe(
+      'SOLD_OUT',
+    );
+    expect(
+      availabilityOf({ ...p, hasVariants: false, stockQuantity: 5 }, now, {
+        blockedByGroup: true,
+      }),
+    ).toBe('SOLD_OUT');
+  });
+
   it('"Agotado hoy" vence a la medianoche de la tienda', () => {
     // 13/11 15:00 UTC = 12:00 en Montevideo (UTC-3) → vence 14/11 00:00 local = 03:00 UTC.
     expect(
@@ -108,6 +130,10 @@ describe('C2.2 — reglas del catálogo', () => {
       maxProductsPerStore: 1000,
       maxCategoriesPerStore: 100,
       maxPhotosPerProduct: 8,
+      maxVariantsPerProduct: 20,
+      maxGroupsPerProduct: 10,
+      maxOptionsPerGroup: 30,
+      maxGroupsPerStore: 200,
     });
     expect(
       catalogLimitsFromEnv({

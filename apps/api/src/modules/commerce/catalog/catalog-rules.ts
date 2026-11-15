@@ -64,22 +64,45 @@ export type Availability =
   | 'SOLD_OUT'
   | 'AVAILABLE';
 
-/** Lo que importa para venderlo hoy (el estado efectivo). */
+/**
+ * Lo que importa para venderlo hoy (el estado efectivo). Con variantes, el
+ * stock del producto principal no cuenta: hace falta al menos una variante
+ * disponible. Un grupo obligatorio imposible de completar también lo agota.
+ */
 export function availabilityOf(
   p: {
     status: CommerceProductStatus;
     soldOutUntil: Date | null;
     trackStock: boolean;
     stockQuantity: number | null;
+    hasVariants?: boolean;
   },
   now = new Date(),
+  context: { anyVariantAvailable?: boolean; blockedByGroup?: boolean } = {},
 ): Availability {
   if (p.status === CommerceProductStatus.ARCHIVED) return 'ARCHIVED';
   if (p.status === CommerceProductStatus.DRAFT) return 'DRAFT';
   if (p.status === CommerceProductStatus.INACTIVE) return 'INACTIVE';
   if (p.soldOutUntil && p.soldOutUntil > now) return 'SOLD_OUT';
-  if (p.trackStock && (p.stockQuantity ?? 0) <= 0) return 'SOLD_OUT';
+  if (p.hasVariants) {
+    if (context.anyVariantAvailable === false) return 'SOLD_OUT';
+  } else if (p.trackStock && (p.stockQuantity ?? 0) <= 0) {
+    return 'SOLD_OUT';
+  }
+  if (context.blockedByGroup) return 'SOLD_OUT';
   return 'AVAILABLE';
+}
+
+/** Variante vendible ahora (para filtros en la base). */
+export function availableVariantWhere(
+  now: Date,
+): Prisma.CommerceProductVariantWhereInput {
+  return {
+    archivedAt: null,
+    enabled: true,
+    OR: [{ soldOutUntil: null }, { soldOutUntil: { lte: now } }],
+    AND: [{ OR: [{ trackStock: false }, { stockQuantity: { gt: 0 } }] }],
+  };
 }
 
 /**
@@ -142,6 +165,10 @@ export interface CatalogLimits {
   maxProductsPerStore: number;
   maxCategoriesPerStore: number;
   maxPhotosPerProduct: number;
+  maxVariantsPerProduct: number;
+  maxGroupsPerProduct: number;
+  maxOptionsPerGroup: number;
+  maxGroupsPerStore: number;
 }
 
 function int(value: string | undefined, fallback: number) {
@@ -160,6 +187,10 @@ export function catalogLimitsFromEnv(
       int(env.COMMERCE_MAX_PHOTOS_PER_PRODUCT, 8),
       8,
     ),
+    maxVariantsPerProduct: int(env.COMMERCE_MAX_VARIANTS_PER_PRODUCT, 20),
+    maxGroupsPerProduct: int(env.COMMERCE_MAX_MODIFIER_GROUPS_PER_PRODUCT, 10),
+    maxOptionsPerGroup: int(env.COMMERCE_MAX_OPTIONS_PER_GROUP, 30),
+    maxGroupsPerStore: int(env.COMMERCE_MAX_MODIFIER_GROUPS_PER_STORE, 200),
   };
 }
 

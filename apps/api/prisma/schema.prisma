@@ -386,16 +386,16 @@ enum CustomerEventType {
 // ---------------------------------------------------------------------------
 
 model User {
-  id                    String    @id @default(uuid())
-  email                 String    @unique
-  notificationEmail     String?   @map("notification_email")
-  notificationWhatsapp  String?   @map("notification_whatsapp")
+  id                    String        @id @default(uuid())
+  email                 String        @unique
+  notificationEmail     String?       @map("notification_email")
+  notificationWhatsapp  String?       @map("notification_whatsapp")
   /// Null = cuenta creada con "Continuar con Google" que todavía no definió
   /// contraseña. Puede crearla con el flujo verificado de forgot/reset.
   passwordHash          String?
   /// `sub` de Google (identidad estable, NO el email). Null = nunca entró con
   /// Google. Único: una identidad Google pertenece a un solo User.
-  googleSub             String?   @unique @map("google_sub")
+  googleSub             String?       @unique @map("google_sub")
   firstName             String
   lastName              String
   isPlatformAdmin       Boolean       @default(false)
@@ -720,6 +720,8 @@ model Business {
   commerceMedia                 CommerceMedia[]
   commerceCategories            CommerceCategory[]
   commerceProducts              CommerceProduct[]
+  commerceVariants              CommerceProductVariant[]
+  commerceModifierGroups        CommerceModifierGroup[]
 }
 
 // ---------------------------------------------------------------------------
@@ -4284,81 +4286,82 @@ enum CommerceZoneKind {
 }
 
 model CommerceStore {
-  id                     String          @id @default(uuid())
-  businessId             String          @unique @map("business_id")
-  status                 CommerceStatus  @default(DISABLED)
+  id                  String          @id @default(uuid())
+  businessId          String          @unique @map("business_id")
+  status              CommerceStatus  @default(DISABLED)
   /// Estado al desactivar: al volver a activar se retoma desde ahí (nunca
   /// vuelve publicada sola).
-  statusBeforeDisable    CommerceStatus? @map("status_before_disable")
+  statusBeforeDisable CommerceStatus? @map("status_before_disable")
   /// Último paso del onboarding de Commerce guardado (1-6).
-  setupStep              Int             @default(1) @map("setup_step")
+  setupStep           Int             @default(1) @map("setup_step")
   /// El dueño ya vio la presentación: el sidebar deja de destacarla.
-  introSeenAt            DateTime?       @map("intro_seen_at")
-  enabledAt              DateTime?       @map("enabled_at")
-  disabledAt             DateTime?       @map("disabled_at")
-  configuredAt           DateTime?       @map("configured_at")
+  introSeenAt         DateTime?       @map("intro_seen_at")
+  enabledAt           DateTime?       @map("enabled_at")
+  disabledAt          DateTime?       @map("disabled_at")
+  configuredAt        DateTime?       @map("configured_at")
 
   // Paso 1 — identidad. Null = todavía no lo definió (se precarga del negocio).
-  publicName             String?         @map("public_name")
-  description            String?
+  publicName          String?   @map("public_name")
+  description         String?
   /// Null = usa el logo del negocio.
-  logoUrl                String?         @map("logo_url")
-  coverImageUrl          String?         @map("cover_image_url")
-  primaryColor           String?         @map("primary_color")
-  secondaryColor         String?         @map("secondary_color")
-  phone                  String?
-  email                  String?
-  branchId               String?         @map("branch_id")
-  addressLine            String?         @map("address_line")
-  city                   String?
-  region                 String?
-  country                String?
-  latitude               Float?
-  longitude              Float?
+  logoUrl             String?   @map("logo_url")
+  coverImageUrl       String?   @map("cover_image_url")
+  primaryColor        String?   @map("primary_color")
+  secondaryColor      String?   @map("secondary_color")
+  phone               String?
+  email               String?
+  branchId            String?   @map("branch_id")
+  addressLine         String?   @map("address_line")
+  city                String?
+  region              String?
+  country             String?
+  latitude            Float?
+  longitude           Float?
   /// El dueño confirmó el pin (búsqueda exacta, pin arrastrado o "Confirmar").
   /// Null con coordenadas = ubicación aproximada pendiente de confirmar.
-  locationConfirmedAt    DateTime?       @map("location_confirmed_at")
-  currency               String?
-  timezone               String?
+  locationConfirmedAt DateTime? @map("location_confirmed_at")
+  currency            String?
+  timezone            String?
   /// Reservado, en minúsculas. La tienda pública llega en C2.
-  subdomain              String?         @unique
+  subdomain           String?   @unique
 
   // Paso 2 — modalidades.
   /// Ciudad (del catálogo de barrios) donde el comercio entrega, elegida a
   /// mano. Puede no ser la del local (un local en Canelones que reparte en
   /// Montevideo). Null = todavía no eligió; "other" = eligió otra ciudad,
   /// que todavía no tiene barrios cargados.
-  deliveryCityId         String?         @map("delivery_city_id")
-  pickupEnabled          Boolean         @default(false) @map("pickup_enabled")
-  deliveryEnabled        Boolean         @default(false) @map("delivery_enabled")
+  deliveryCityId  String? @map("delivery_city_id")
+  pickupEnabled   Boolean @default(false) @map("pickup_enabled")
+  deliveryEnabled Boolean @default(false) @map("delivery_enabled")
 
   // Paso 4 — horarios (hora local del comercio, validados en backend) y operación.
-  orderHours             Json?           @map("order_hours")
-  pickupHours            Json?           @map("pickup_hours")
-  deliveryHours          Json?           @map("delivery_hours")
+  orderHours             Json?    @map("order_hours")
+  pickupHours            Json?    @map("pickup_hours")
+  deliveryHours          Json?    @map("delivery_hours")
   /// Fechas cerradas, "YYYY-MM-DD" en la zona horaria de la tienda.
-  closedDates            Json?           @map("closed_dates")
-  prepTimeMinutes        Int?            @map("prep_time_minutes")
-  scheduledOrdersEnabled Boolean         @default(false) @map("scheduled_orders_enabled")
-  minOrderAmount         Decimal?        @map("min_order_amount") @db.Decimal(12, 2)
-  buyerInstructions      String?         @map("buyer_instructions")
-  operationalContact     String?         @map("operational_contact")
-  cancellationPolicy     String?         @map("cancellation_policy")
-  maxConcurrentOrders    Int?            @map("max_concurrent_orders")
+  closedDates            Json?    @map("closed_dates")
+  prepTimeMinutes        Int?     @map("prep_time_minutes")
+  scheduledOrdersEnabled Boolean  @default(false) @map("scheduled_orders_enabled")
+  minOrderAmount         Decimal? @map("min_order_amount") @db.Decimal(12, 2)
+  buyerInstructions      String?  @map("buyer_instructions")
+  operationalContact     String?  @map("operational_contact")
+  cancellationPolicy     String?  @map("cancellation_policy")
+  maxConcurrentOrders    Int?     @map("max_concurrent_orders")
 
   /// Paso 5 — solo intención (qué medios quiere usar). Sin credenciales: la
   /// conexión real llega en la fase de pagos.
-  paymentIntent          Json?           @map("payment_intent")
+  paymentIntent Json? @map("payment_intent")
 
-  createdAt              DateTime        @default(now()) @map("created_at")
-  updatedAt              DateTime        @updatedAt @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  business Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  branch   Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  zones    CommerceDeliveryZone[]
-  media    CommerceMedia[]
-  categories CommerceCategory[]
-  products   CommerceProduct[]
+  business       Business                @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch         Branch?                 @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  zones          CommerceDeliveryZone[]
+  media          CommerceMedia[]
+  categories     CommerceCategory[]
+  products       CommerceProduct[]
+  modifierGroups CommerceModifierGroup[]
 
   @@map("commerce_stores")
 }
@@ -4490,21 +4493,21 @@ enum CommerceProductStatus {
 }
 
 model CommerceCategory {
-  id          String            @id @default(uuid())
-  businessId  String            @map("business_id")
-  storeId     String            @map("store_id")
+  id          String    @id @default(uuid())
+  businessId  String    @map("business_id")
+  storeId     String    @map("store_id")
   name        String
   /// Único por tienda (incluye archivadas: restaurar no choca).
   slug        String
   description String?
   /// Oculta = no aparece en la tienda pública (ni sus productos).
-  visible     Boolean           @default(true)
-  position    Int               @default(0)
+  visible     Boolean   @default(true)
+  position    Int       @default(0)
   /// Bloqueo optimista: cada cambio lo incrementa.
-  version     Int               @default(0)
-  archivedAt  DateTime?         @map("archived_at")
-  createdAt   DateTime          @default(now()) @map("created_at")
-  updatedAt   DateTime          @updatedAt @map("updated_at")
+  version     Int       @default(0)
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
 
   business Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
   store    CommerceStore     @relation(fields: [storeId], references: [id], onDelete: Cascade)
@@ -4539,6 +4542,9 @@ model CommerceProduct {
   /// Stock opcional: sin control, la cantidad se ignora.
   trackStock          Boolean                @default(false) @map("track_stock")
   stockQuantity       Int?                   @map("stock_quantity")
+  /// C2.3: con variantes, el precio y el stock salen de cada variante. El
+  /// precio y el stock propios se conservan (vuelven al desactivarlas).
+  hasVariants         Boolean                @default(false) @map("has_variants")
   position            Int                    @default(0)
   /// Bloqueo optimista: cada cambio lo incrementa.
   version             Int                    @default(0)
@@ -4554,9 +4560,133 @@ model CommerceProduct {
   store    CommerceStore     @relation(fields: [storeId], references: [id], onDelete: Cascade)
   category CommerceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
+  variantAxes    CommerceVariantAxis[]
+  variants       CommerceProductVariant[]
+  modifierGroups CommerceProductModifierGroup[]
+
   @@unique([storeId, slug])
   @@index([businessId])
   @@index([storeId, status, position])
   @@index([categoryId])
   @@map("commerce_products")
+}
+
+/// Eje de variantes ("Tamaño", "Talle"). C2.3 admite uno por producto; la
+/// tabla ya permite varios para combinarlos más adelante.
+model CommerceVariantAxis {
+  id         String   @id @default(uuid())
+  businessId String   @map("business_id")
+  productId  String   @map("product_id")
+  name       String
+  position   Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  product CommerceProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@index([productId, position])
+  @@map("commerce_variant_axes")
+}
+
+/// Variante vendible con precio final propio (absoluto, no un incremento).
+model CommerceProductVariant {
+  id            String    @id @default(uuid())
+  businessId    String    @map("business_id")
+  storeId       String    @map("store_id")
+  productId     String    @map("product_id")
+  /// Lo que ve el cliente ("Grande").
+  name          String
+  /// Nombre normalizado: no puede repetirse dentro del producto (incluye archivadas).
+  nameKey       String    @map("name_key")
+  /// Valor por eje: [{ axisId, value }]. Hoy siempre uno.
+  axisValues    Json      @default("[]") @map("axis_values")
+  price         Decimal   @db.Decimal(12, 2)
+  sku           String?
+  /// El dueño la ofrece (independiente de stock y "agotado hoy").
+  enabled       Boolean   @default(true)
+  soldOutUntil  DateTime? @map("sold_out_until")
+  trackStock    Boolean   @default(false) @map("track_stock")
+  stockQuantity Int?      @map("stock_quantity")
+  position      Int       @default(0)
+  version       Int       @default(0)
+  archivedAt    DateTime? @map("archived_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  business Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  product  CommerceProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, nameKey])
+  @@index([businessId])
+  @@index([storeId, sku])
+  @@index([productId, position])
+  @@map("commerce_product_variants")
+}
+
+/// Grupo de adicionales reutilizable entre productos de la misma tienda.
+model CommerceModifierGroup {
+  id          String    @id @default(uuid())
+  businessId  String    @map("business_id")
+  storeId     String    @map("store_id")
+  name        String
+  nameKey     String    @map("name_key")
+  description String?
+  /// false = selección única (máximo 1).
+  multiple    Boolean   @default(false)
+  minSelect   Int       @default(0) @map("min_select")
+  maxSelect   Int       @default(1) @map("max_select")
+  position    Int       @default(0)
+  version     Int       @default(0)
+  archivedAt  DateTime? @map("archived_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  business Business                       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  store    CommerceStore                  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  options  CommerceModifierOption[]
+  products CommerceProductModifierGroup[]
+
+  @@index([businessId])
+  @@index([storeId, nameKey])
+  @@map("commerce_modifier_groups")
+}
+
+/// Opción de un grupo, con precio adicional exacto (>= 0).
+model CommerceModifierOption {
+  id           String    @id @default(uuid())
+  businessId   String    @map("business_id")
+  groupId      String    @map("group_id")
+  name         String
+  nameKey      String    @map("name_key")
+  priceDelta   Decimal   @default(0) @map("price_delta") @db.Decimal(12, 2)
+  enabled      Boolean   @default(true)
+  soldOutUntil DateTime? @map("sold_out_until")
+  position     Int       @default(0)
+  archivedAt   DateTime? @map("archived_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  group CommerceModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@index([groupId, position])
+  @@map("commerce_modifier_options")
+}
+
+/// Qué grupos usa cada producto, y en qué orden.
+model CommerceProductModifierGroup {
+  productId  String   @map("product_id")
+  groupId    String   @map("group_id")
+  businessId String   @map("business_id")
+  position   Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  product CommerceProduct       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  group   CommerceModifierGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@id([productId, groupId])
+  @@index([groupId])
+  @@index([businessId])
+  @@map("commerce_product_modifier_groups")
 }
