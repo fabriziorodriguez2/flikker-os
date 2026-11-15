@@ -25,6 +25,9 @@ import {
 import { MediaCleanupScheduler } from './media/media-cleanup.scheduler';
 import { CommerceCatalogController } from './catalog/commerce-catalog.controller';
 import { CommerceCatalogService } from './catalog/commerce-catalog.service';
+import { CommerceCatalogOptionsController } from './catalog/commerce-catalog-options.controller';
+import { CommerceVariantsService } from './catalog/commerce-variants.service';
+import { CommerceModifiersService } from './catalog/commerce-modifiers.service';
 import {
   CATALOG_LIMITS,
   type CatalogLimits,
@@ -43,6 +46,7 @@ import {
     BusinessModulesController,
     CommerceMediaController,
     CommerceCatalogController,
+    CommerceCatalogOptionsController,
     LocalStorageController,
   ],
   providers: [
@@ -77,6 +81,8 @@ import {
     CommerceMediaService,
     MediaCleanupScheduler,
     CommerceCatalogService,
+    CommerceVariantsService,
+    CommerceModifiersService,
   ],
   exports: [CommerceService, CommerceMediaService],
 })

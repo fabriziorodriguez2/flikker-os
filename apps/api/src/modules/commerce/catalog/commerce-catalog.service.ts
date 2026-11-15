@@ -16,8 +16,11 @@ import {
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AuditService } from '../../../common/services/audit.service';
 import { CommerceMediaService } from '../media/commerce-media.service';
+import { groupIssue, isAvailableNow, type PricingGroup } from './pricing';
+import { modifierGroupView, variantView } from './catalog-views';
 import {
   availabilityOf,
+  availableVariantWhere,
   CATALOG_LIMITS,
   type CatalogLimits,
   endOfLocalDay,
@@ -35,7 +38,17 @@ import type {
   UpdateProductDto,
 } from './catalog.dto';
 
-type ProductWithCategory = CommerceProduct & {
+export interface AvailabilityContext {
+  anyVariantAvailable?: boolean;
+  blockedByGroup: boolean;
+  variantCount: number;
+  priceFrom: string | null;
+  priceTo: string | null;
+  groupCount: number;
+  issues: string[];
+}
+
+export type ProductWithCategory = CommerceProduct & {
   category: CommerceCategory | null;
 };
 
@@ -59,7 +72,7 @@ export class CommerceCatalogService {
 
   // ── Tienda ────────────────────────────────────────────────────────────
 
-  private async store(businessId: string) {
+  async store(businessId: string) {
     const store = await this.prisma.commerceStore.findUnique({
       where: { businessId },
       select: {
@@ -289,10 +302,12 @@ export class CommerceCatalogService {
     const store = await this.store(businessId);
     const now = new Date();
     const where: Prisma.CommerceProductWhereInput = { storeId: store.id };
+    // Con variantes, "agotado" = ninguna variante vendible (el stock propio no cuenta).
     const soldOut: Prisma.CommerceProductWhereInput = {
       OR: [
         { soldOutUntil: { gt: now } },
-        { trackStock: true, stockQuantity: { lte: 0 } },
+        { hasVariants: false, trackStock: true, stockQuantity: { lte: 0 } },
+        { hasVariants: true, variants: { none: availableVariantWhere(now) } },
       ],
     };
     switch (query.status ?? 'ALL') {
@@ -312,8 +327,22 @@ export class CommerceCatalogService {
         where.AND = [soldOut];
         break;
       case 'AVAILABLE':
+        // En positivo: un NOT sobre columnas NULL (sold_out_until) en SQL
+        // descarta filas que sí están disponibles.
         where.status = CommerceProductStatus.ACTIVE;
-        where.NOT = soldOut;
+        where.AND = [
+          { OR: [{ soldOutUntil: null }, { soldOutUntil: { lte: now } }] },
+          {
+            OR: [
+              { hasVariants: false, trackStock: false },
+              { hasVariants: false, stockQuantity: { gt: 0 } },
+              {
+                hasVariants: true,
+                variants: { some: availableVariantWhere(now) },
+              },
+            ],
+          },
+        ];
         break;
     }
     if (query.categoryId === 'none') where.categoryId = null;
@@ -358,9 +387,10 @@ export class CommerceCatalogService {
       _count: { _all: true },
     });
     const countBy = new Map(photoCounts.map((c) => [c.ownerId, c._count._all]));
+    const ctx = await this.availabilityContext(items, now);
     return {
       items: items.map((p) => ({
-        ...this.productView(p, now),
+        ...this.productView(p, now, ctx.get(p.id)),
         thumbnailUrl: thumbs.get(p.id)?.url ?? null,
         photoCount: countBy.get(p.id) ?? 0,
       })),
@@ -382,10 +412,52 @@ export class CommerceCatalogService {
       CommerceMediaOwnerType.PRODUCT,
       id,
     );
+    const now = new Date();
+    const ctx = await this.availabilityContext([product], now);
+    const [axes, variants, attachments] = await Promise.all([
+      this.prisma.commerceVariantAxis.findMany({
+        where: { productId: id, businessId },
+        orderBy: { position: 'asc' },
+      }),
+      this.prisma.commerceProductVariant.findMany({
+        where: { productId: id, businessId },
+        orderBy: [
+          { archivedAt: 'asc' },
+          { position: 'asc' },
+          { createdAt: 'asc' },
+        ],
+      }),
+      this.prisma.commerceProductModifierGroup.findMany({
+        where: { productId: id, businessId },
+        orderBy: { position: 'asc' },
+        include: {
+          group: {
+            include: {
+              options: {
+                where: { archivedAt: null },
+                orderBy: { position: 'asc' },
+              },
+              _count: { select: { products: true } },
+            },
+          },
+        },
+      }),
+    ]);
     return {
-      ...this.productView(product),
+      ...this.productView(product, now, ctx.get(id)),
       photos,
       maxPhotos: this.limits.maxPhotosPerProduct,
+      variantAxis: axes[0] ? { id: axes[0].id, name: axes[0].name } : null,
+      variants: variants.map((v) => variantView(v, now)),
+      modifierGroups: attachments.map((a) => ({
+        ...modifierGroupView(a.group, now),
+        usedByCount: a.group._count.products,
+      })),
+      limits: {
+        maxVariants: this.limits.maxVariantsPerProduct,
+        maxGroups: this.limits.maxGroupsPerProduct,
+        maxOptions: this.limits.maxOptionsPerGroup,
+      },
     };
   }
 
@@ -458,7 +530,7 @@ export class CommerceCatalogService {
         status,
       },
     );
-    return this.productView(product);
+    return await this.viewOne(businessId, product);
   }
 
   async updateProduct(
@@ -498,6 +570,11 @@ export class CommerceCatalogService {
       );
     }
     if (dto.trackStock !== undefined || dto.stockQuantity !== undefined) {
+      if (current.hasVariants) {
+        throw new BadRequestException(
+          'Este producto tiene variantes: el stock se controla en cada una.',
+        );
+      }
       Object.assign(
         data,
         this.stockFields(
@@ -564,7 +641,8 @@ export class CommerceCatalogService {
     const current = await this.requireProduct(store.id, businessId, id);
     if (current.archivedAt)
       throw new ConflictException('Restaurá el producto primero.');
-    if (current.status === status) return this.productView(current);
+    if (current.status === status)
+      return await this.viewOne(businessId, current);
     const updated = await this.prisma.commerceProduct.update({
       where: { id },
       data: {
@@ -588,7 +666,7 @@ export class CommerceCatalogService {
         to: status,
       },
     );
-    return this.productView(updated);
+    return await this.viewOne(businessId, updated);
   }
 
   /** "Agotado hoy": hasta la medianoche de la tienda. */
@@ -622,13 +700,13 @@ export class CommerceCatalogService {
       'CommerceProduct',
       id,
     );
-    return this.productView(updated);
+    return await this.viewOne(businessId, updated);
   }
 
   async archiveProduct(businessId: string, userId: string, id: string) {
     const store = await this.store(businessId);
     const current = await this.requireProduct(store.id, businessId, id);
-    if (current.archivedAt) return this.productView(current);
+    if (current.archivedAt) return await this.viewOne(businessId, current);
     const updated = await this.prisma.commerceProduct.update({
       where: { id },
       data: {
@@ -647,7 +725,7 @@ export class CommerceCatalogService {
       'CommerceProduct',
       id,
     );
-    return this.productView(updated);
+    return await this.viewOne(businessId, updated);
   }
 
   /**
@@ -657,7 +735,7 @@ export class CommerceCatalogService {
   async restoreProduct(businessId: string, userId: string, id: string) {
     const store = await this.store(businessId);
     const current = await this.requireProduct(store.id, businessId, id);
-    if (!current.archivedAt) return this.productView(current);
+    if (!current.archivedAt) return await this.viewOne(businessId, current);
     const live = await this.prisma.commerceProduct.count({
       where: { storeId: store.id, archivedAt: null },
     });
@@ -691,7 +769,7 @@ export class CommerceCatalogService {
       id,
       { status },
     );
-    return this.productView(updated);
+    return await this.viewOne(businessId, updated);
   }
 
   /**
@@ -736,6 +814,13 @@ export class CommerceCatalogService {
         include: { category: true },
       }),
     );
+    await this.copyOptions(
+      businessId,
+      store.id,
+      source.id,
+      copy.id,
+      source.hasVariants,
+    );
     const photos = await this.media.copyAll(
       businessId,
       { type: CommerceMediaOwnerType.PRODUCT, id: source.id },
@@ -753,7 +838,7 @@ export class CommerceCatalogService {
       },
     );
     return {
-      product: this.productView(copy),
+      product: await this.viewOne(businessId, copy),
       photosCopied: photos.copied,
       photosFailed: photos.failed,
     };
@@ -840,8 +925,18 @@ export class CommerceCatalogService {
    * Vista del producto para el panel. Los importes salen como texto
    * decimal ("250.00"), nunca como float.
    */
-  private productView(p: ProductWithCategory, now = new Date()) {
+  private productView(
+    p: ProductWithCategory,
+    now = new Date(),
+    ctx?: AvailabilityContext,
+  ) {
     return {
+      hasVariants: p.hasVariants,
+      variantCount: ctx?.variantCount ?? 0,
+      priceFrom: p.hasVariants ? (ctx?.priceFrom ?? null) : null,
+      priceTo: p.hasVariants ? (ctx?.priceTo ?? null) : null,
+      modifierGroupCount: ctx?.groupCount ?? 0,
+      issues: ctx?.issues ?? [],
       id: p.id,
       name: p.name,
       slug: p.slug,
@@ -850,7 +945,10 @@ export class CommerceCatalogService {
       compareAtPrice: moneyString(p.compareAtPrice),
       currency: p.currency,
       status: p.status,
-      availability: availabilityOf(p, now),
+      availability: availabilityOf(p, now, {
+        anyVariantAvailable: ctx?.anyVariantAvailable,
+        blockedByGroup: ctx?.blockedByGroup,
+      }),
       soldOutToday: Boolean(p.soldOutUntil && p.soldOutUntil > now),
       soldOutUntil:
         p.soldOutUntil && p.soldOutUntil > now ? p.soldOutUntil : null,
@@ -874,9 +972,157 @@ export class CommerceCatalogService {
     };
   }
 
+  async viewOne(businessId: string, p: ProductWithCategory) {
+    const now = new Date();
+    const ctx = await this.availabilityContext([p], now);
+    return this.productView(p, now, ctx.get(p.id));
+  }
+
+  /**
+   * Lo que define si se puede vender hoy, más allá del producto: variantes
+   * disponibles y grupos obligatorios imposibles de completar.
+   */
+  async availabilityContext(
+    products: { id: string; hasVariants: boolean }[],
+    now: Date,
+  ): Promise<Map<string, AvailabilityContext>> {
+    const result = new Map<string, AvailabilityContext>();
+    if (products.length === 0) return result;
+    const ids = products.map((p) => p.id);
+    const [variants, attachments] = await Promise.all([
+      this.prisma.commerceProductVariant.findMany({
+        where: { productId: { in: ids }, archivedAt: null },
+        select: {
+          productId: true,
+          price: true,
+          enabled: true,
+          soldOutUntil: true,
+          trackStock: true,
+          stockQuantity: true,
+          archivedAt: true,
+        },
+      }),
+      this.prisma.commerceProductModifierGroup.findMany({
+        where: { productId: { in: ids } },
+        include: {
+          group: { include: { options: { where: { archivedAt: null } } } },
+        },
+      }),
+    ]);
+    for (const p of products) {
+      const vs = variants.filter((v) => v.productId === p.id);
+      const groups = attachments
+        .filter((a) => a.productId === p.id && !a.group.archivedAt)
+        .map((a) => a.group as unknown as PricingGroup);
+      const groupProblems = groups
+        .map((g) => groupIssue(g, now))
+        .filter((x): x is string => Boolean(x));
+      const issues = [...groupProblems];
+      if (p.hasVariants && vs.length === 0) {
+        issues.unshift(
+          'Activaste variantes pero no hay ninguna: agregá al menos una.',
+        );
+      }
+      let min: Prisma.Decimal | null = null;
+      let max: Prisma.Decimal | null = null;
+      for (const v of vs) {
+        if (!min || v.price.lessThan(min)) min = v.price;
+        if (!max || v.price.greaterThan(max)) max = v.price;
+      }
+      result.set(p.id, {
+        anyVariantAvailable: p.hasVariants
+          ? vs.some((v) => isAvailableNow(v, now))
+          : undefined,
+        blockedByGroup: groupProblems.length > 0,
+        variantCount: vs.length,
+        priceFrom: min ? min.toFixed(2) : null,
+        priceTo: max ? max.toFixed(2) : null,
+        groupCount: groups.length,
+        issues,
+      });
+    }
+    return result;
+  }
+
+  /** Duplicar: variantes (con su eje) y grupos asociados; las variantes con IDs nuevos. */
+  private async copyOptions(
+    businessId: string,
+    storeId: string,
+    fromId: string,
+    toId: string,
+    hasVariants: boolean,
+  ) {
+    const [axes, variants, attachments] = await Promise.all([
+      this.prisma.commerceVariantAxis.findMany({
+        where: { productId: fromId, businessId },
+      }),
+      this.prisma.commerceProductVariant.findMany({
+        where: { productId: fromId, businessId, archivedAt: null },
+      }),
+      this.prisma.commerceProductModifierGroup.findMany({
+        where: { productId: fromId, businessId },
+      }),
+    ]);
+    await this.prisma.$transaction(async (tx) => {
+      const axisMap = new Map<string, string>();
+      for (const a of axes) {
+        const created = await tx.commerceVariantAxis.create({
+          data: {
+            businessId,
+            productId: toId,
+            name: a.name,
+            position: a.position,
+          },
+        });
+        axisMap.set(a.id, created.id);
+      }
+      for (const v of variants) {
+        const values = (
+          (v.axisValues ?? []) as { axisId: string; value: string }[]
+        ).map((x) => ({
+          axisId: axisMap.get(x.axisId) ?? x.axisId,
+          value: x.value,
+        }));
+        await tx.commerceProductVariant.create({
+          data: {
+            businessId,
+            storeId,
+            productId: toId,
+            name: v.name,
+            nameKey: v.nameKey,
+            axisValues: values,
+            price: v.price,
+            // El SKU identifica una sola variante: la copia arranca sin SKU.
+            sku: null,
+            enabled: v.enabled,
+            trackStock: v.trackStock,
+            stockQuantity: v.stockQuantity,
+            position: v.position,
+          },
+        });
+      }
+      if (attachments.length) {
+        await tx.commerceProductModifierGroup.createMany({
+          data: attachments.map((a) => ({
+            productId: toId,
+            groupId: a.groupId,
+            businessId,
+            position: a.position,
+          })),
+        });
+      }
+      if (hasVariants) {
+        await tx.commerceProduct.update({
+          where: { id: toId },
+          data: { hasVariants: true },
+        });
+      }
+    });
+  }
+
   // ── Helpers ───────────────────────────────────────────────────────────
 
-  private async requireProduct(
+  async requireProduct(
     storeId: string,
     businessId: string,
     id: string,
@@ -917,7 +1163,7 @@ export class CommerceCatalogService {
     return category.id;
   }
 
-  private requireMoney(value: unknown, label: string): string {
+  requireMoney(value: unknown, label: string): string {
     const money = parseMoney(value);
     if (money === null) {
       throw new BadRequestException(
@@ -961,7 +1207,7 @@ export class CommerceCatalogService {
     return { trackStock: true, stockQuantity: q };
   }
 
-  private cleanName(value: string, max: number) {
+  cleanName(value: string, max: number) {
     const name = value.trim().replace(/\s+/g, ' ');
     if (name.length < 1 || name.length > max) {
       throw new BadRequestException(
@@ -971,7 +1217,7 @@ export class CommerceCatalogService {
     return name;
   }
 
-  private cleanText(value: string | null | undefined, max: number) {
+  cleanText(value: string | null | undefined, max: number) {
     if (value === undefined) return undefined;
     if (value === null) return null;
     const text = value.trim();
@@ -980,11 +1226,7 @@ export class CommerceCatalogService {
     return text || null;
   }
 
-  private assertSamePermutation(
-    current: string[],
-    ids: string[],
-    label: string,
-  ) {
+  assertSamePermutation(current: string[], ids: string[], label: string) {
     const set = new Set(current);
     if (
       ids.length !== set.size ||
@@ -1056,7 +1298,7 @@ export class CommerceCatalogService {
     }
   }
 
-  private log(
+  log(
     businessId: string,
     userId: string,
     action: string,
