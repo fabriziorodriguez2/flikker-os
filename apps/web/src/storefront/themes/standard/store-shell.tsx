@@ -142,7 +142,7 @@ export default function StoreShell({
   );
   if (!cartOn || !ordering) return shell;
   return (
-    <CartProvider scope={ordering.cartScope} endpoint={links.cartQuote} demo={ordering.cart === "demo"} productBase={links.productBase}>
+    <CartProvider scope={ordering.cartScope} endpoint={links.cartQuote} demo={ordering.cart === "demo"} productBase={links.productBase} checkoutHref={links.checkout}>
       {shell}
     </CartProvider>
   );

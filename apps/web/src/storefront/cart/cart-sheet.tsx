@@ -337,19 +337,29 @@ export function CartSheet() {
               <p className="mt-0.5 text-[12.5px] text-[#6b645c]">
                 {busy && status !== "error" ? "Actualizando precios…" : "Calculado por la tienda. El envío se suma en el próximo paso."}
               </p>
-              <button
-                type="button"
-                disabled
-                aria-describedby={`${id}-soon`}
-                className="mt-4 h-12 w-full rounded-full bg-[var(--sf-accent)] text-[15px] font-semibold text-[var(--sf-on-accent)] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                Continuar con la compra
-              </button>
+              {ready ? (
+                <Link
+                  href={cart.checkoutHref}
+                  onClick={() => cart.setOpen(false)}
+                  className="mt-4 flex h-12 w-full items-center justify-center rounded-full bg-[var(--sf-accent)] text-[15px] font-semibold text-[var(--sf-on-accent)] transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)] focus-visible:ring-offset-2"
+                >
+                  Continuar con la compra
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  aria-describedby={`${id}-soon`}
+                  className="mt-4 h-12 w-full rounded-full bg-[var(--sf-accent)] text-[15px] font-semibold text-[var(--sf-on-accent)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Continuar con la compra
+                </button>
+              )}
               <p id={`${id}-soon`} className="mt-2 text-center text-[12.5px] text-[#5e574f]">
                 {ready
                   ? cart.demo
-                    ? "Tu carrito está listo. El pago llega en la próxima etapa: en la demostración no se compra."
-                    : "Tu carrito está listo. Muy pronto vas a poder completar la compra."
+                    ? "Demostración: podés recorrer el checkout completo, pero no se crean pedidos ni se cobra."
+                    : "Vas a revisar todo antes de confirmar."
                   : ups.length
                     ? "Aceptá los precios nuevos para seguir."
                     : "Revisá tu carrito para seguir."}

@@ -101,6 +101,13 @@ export interface CommerceStoreFields {
   cancellationPolicy: string | null;
   maxConcurrentOrders: number | null;
   paymentIntent: { mercadoPago?: boolean; cash?: boolean; custom?: boolean } | null;
+  /** C3.2 — Medios por modalidad. Null = todavía no lo configuró. */
+  paymentMethods?: {
+    pickup: ("CASH_ON_PICKUP" | "MERCADO_PAGO" | "CASH_ON_DELIVERY")[];
+    delivery: ("CASH_ON_PICKUP" | "MERCADO_PAGO" | "CASH_ON_DELIVERY")[];
+  } | null;
+  /** C3.2 — Recepción de pedidos pausada. */
+  ordersPause?: { paused: boolean; until: string | null; reason: string | null };
 }
 
 export type Position = [number, number];

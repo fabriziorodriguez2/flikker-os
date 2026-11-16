@@ -17,6 +17,23 @@ export function paymentSummary(intent: CommerceStoreFields["paymentIntent"]): st
   return names.length ? `${names.join(", ")} · sin conectar todavía` : "Sin elegir";
 }
 
+const METHOD_LABEL: Record<string, string> = {
+  CASH_ON_PICKUP: "Efectivo al retirar",
+  CASH_ON_DELIVERY: "Efectivo al recibir",
+  MERCADO_PAGO: "Mercado Pago (próximamente)",
+};
+
+/** C3.2 — Medios por modalidad, si ya los configuró. */
+export function paymentMethodsSummary(store: Pick<CommerceStoreFields, "paymentMethods" | "paymentIntent" | "pickupEnabled" | "deliveryEnabled"> | null): [string, string][] {
+  const m = store?.paymentMethods;
+  if (!m) return [["Medios elegidos", paymentSummary(store?.paymentIntent ?? null)]];
+  const list = (codes: string[]) => (codes.length ? codes.map((c) => METHOD_LABEL[c] ?? c).join(", ") : "Ninguno");
+  const rows: [string, string][] = [];
+  if (store.pickupEnabled) rows.push(["Retiro", list(m.pickup)]);
+  if (store.deliveryEnabled) rows.push(["Delivery", list(m.delivery)]);
+  return rows.length ? rows : [["Medios elegidos", "Sin formas de entrega"]];
+}
+
 /** Lo que falta en toda la configuración, más lo que falta para publicar. */
 export function pendingItems(view: Pick<CommerceView, "steps" | "publication">): string[] {
   const missing = view.steps.slice(0, 5).flatMap((s) => s.problems);
@@ -87,7 +104,7 @@ export default function StepSummary({ view, goTo, registerFlush }: StepProps) {
     {
       title: "Pagos",
       step: 5,
-      rows: [["Medios elegidos", paymentSummary(s?.paymentIntent ?? null)]],
+      rows: paymentMethodsSummary(s ?? null),
     },
   ];
 

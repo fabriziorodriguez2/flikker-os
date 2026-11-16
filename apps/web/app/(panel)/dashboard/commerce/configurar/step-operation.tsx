@@ -9,6 +9,7 @@ import { Input, Textarea } from "@/components/ui/input";
 import Switch from "@/components/ui/switch";
 import type { WeeklyHours } from "../commerce-view";
 import HoursEditor from "./hours-editor";
+import OrdersPauseCard from "./orders-pause";
 import { DEFAULT_HOURS, hoursProblem } from "./hours";
 import { commerceRequest, useAutosave } from "./setup-api";
 import type { StepProps } from "./setup-wizard";
@@ -35,7 +36,7 @@ const optionalNumber = (raw: string, integer: boolean): number | null | "invalid
   return n;
 };
 
-export default function StepOperation({ view, registerFlush, onSaveState }: StepProps) {
+export default function StepOperation({ view, reload, registerFlush, onSaveState }: StepProps) {
   const s = view.store;
   const currency = s?.currency ?? view.prefill.currency;
   const [op, setOp] = useState<Operation>(() => ({
@@ -126,6 +127,7 @@ export default function StepOperation({ view, registerFlush, onSaveState }: Step
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
       <div className="grid min-w-0 content-start gap-5">
+        <OrdersPauseCard store={view.store} onChange={reload} />
         <Card className="grid gap-3">
           <h3 className="text-sm font-semibold text-[color:var(--panel-text)]">Horario para recibir pedidos</h3>
           <p className="text-xs text-[color:var(--panel-text-muted)]">

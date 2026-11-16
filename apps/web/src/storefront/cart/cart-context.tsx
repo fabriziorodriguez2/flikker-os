@@ -47,6 +47,8 @@ interface CartContextValue {
   acceptPrices: () => void;
   retry: () => void;
   productHref: (slug: string) => string;
+  /** C3.2 — Página del checkout. */
+  checkoutHref: string;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -73,12 +75,14 @@ export function CartProvider({
   endpoint,
   demo,
   productBase,
+  checkoutHref,
   children,
 }: {
   scope: string;
   endpoint: string;
   demo: boolean;
   productBase: string;
+  checkoutHref: string;
   children: ReactNode;
 }) {
   const key = storageKey(scope);
@@ -231,8 +235,9 @@ export function CartProvider({
       },
       retry: () => setAttempt((n) => n + 1),
       productHref: (slug) => `${productBase}/${encodeURIComponent(slug)}`,
+      checkoutHref,
     }),
-    [demo, ready, persistent, state, quote, status, quoteError, quotedSig, signature, lastError, open, apply, productBase],
+    [demo, ready, persistent, state, quote, status, quoteError, quotedSig, signature, lastError, open, apply, productBase, checkoutHref],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

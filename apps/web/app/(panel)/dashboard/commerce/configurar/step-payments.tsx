@@ -1,122 +1,150 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Banknote, Check, CreditCard, Plug, ShieldAlert } from "lucide-react";
+import { Banknote, Bike, Check, CreditCard, ShieldAlert, Store } from "lucide-react";
+import Button from "@/components/ui/button";
 import Card from "@/components/ui/card";
 import { commerceRequest } from "./setup-api";
 import type { StepProps } from "./setup-wizard";
+import {
+  initialMethods,
+  METHODS_BY_MODE,
+  modesWithoutUsableMethod,
+  toggleMethod,
+  type PaymentMethodCode,
+  type PaymentMethodsConfig,
+} from "./payment-methods";
 
-type Key = "mercadoPago" | "cash" | "custom";
-
-const METHODS: { key: Key; icon: typeof CreditCard; title: string; text: string; status: string }[] = [
-  {
-    key: "mercadoPago",
-    icon: CreditCard,
-    title: "Mercado Pago",
-    text: "Tarjetas, débito y saldo en cuenta.",
-    status: "Se conecta en la próxima etapa",
-  },
-  {
-    key: "cash",
-    icon: Banknote,
-    title: "Efectivo",
-    text: "El cliente paga al retirar o al recibir.",
-    status: "Cuando se habilite el pago en la entrega",
-  },
-  {
-    key: "custom",
-    icon: Plug,
-    title: "Otra pasarela",
-    text: "Si ya cobrás con otro proveedor.",
-    status: "Integración a medida, a coordinar",
-  },
+const MODES: { key: keyof PaymentMethodsConfig; title: string; icon: typeof Store; enabled: "pickupEnabled" | "deliveryEnabled" }[] = [
+  { key: "pickup", title: "Retiro en el local", icon: Store, enabled: "pickupEnabled" },
+  { key: "delivery", title: "Delivery", icon: Bike, enabled: "deliveryEnabled" },
 ];
 
 /**
- * Solo intención: qué medios le gustaría usar. En C1 no se conecta nada, no
- * se piden credenciales y no se llama a ningún proveedor.
+ * C3.2 — Cómo cobra el comercio, POR MODALIDAD (decisión D1). Sin
+ * credenciales ni cobros: el efectivo se registra cuando llegue el motor de
+ * pedidos y Mercado Pago se conecta en la etapa de pagos.
  */
 export default function StepPayments({ view, reload, registerFlush, onSaveState }: StepProps) {
-  const [intent, setIntent] = useState<Record<Key, boolean>>({
-    mercadoPago: view.store?.paymentIntent?.mercadoPago ?? false,
-    cash: view.store?.paymentIntent?.cash ?? false,
-    custom: view.store?.paymentIntent?.custom ?? false,
-  });
+  const store = view.store;
+  const initial = initialMethods(store);
+  const [methods, setMethods] = useState<PaymentMethodsConfig>(initial.value);
+  const [saved, setSaved] = useState(initial.saved);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     registerFlush(null);
   }, [registerFlush]);
 
-  async function toggle(key: Key) {
-    const next = { ...intent, [key]: !intent[key] };
-    setIntent(next);
+  async function save(next: PaymentMethodsConfig) {
+    const previous = methods;
+    setMethods(next);
     setError(null);
     onSaveState("saving");
     try {
-      await commerceRequest("/payment-intent", { method: "PATCH", body: { [key]: next[key] } });
+      await commerceRequest("/payment-methods", { method: "PATCH", body: next });
+      setSaved(true);
       onSaveState("saved");
       await reload();
     } catch (caught) {
-      setIntent(intent);
+      setMethods(previous);
       onSaveState("error");
       setError(caught instanceof Error ? caught.message : "No se pudo guardar.");
     }
   }
 
+  const missing = store ? modesWithoutUsableMethod(methods, store) : [];
+
   return (
     <div className="grid max-w-4xl gap-5">
       <p className="text-sm text-[color:var(--panel-text-secondary)]">
-        Elegí cómo te gustaría cobrar. Por ahora solo lo dejamos anotado: la conexión con cada medio llega en la próxima etapa.
+        Elegí cómo cobrás en cada forma de entrega. Tus clientes solo ven los medios de la modalidad que eligen.
       </p>
-      <div role="group" aria-label="Medios de pago" className="grid gap-4 md:grid-cols-3">
-        {METHODS.map(({ key, icon: Icon, title, text, status }) => {
-          const on = intent[key];
+
+      {!saved ? (
+        <Card variant="muted" className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-[color:var(--panel-text)]">
+            Te sugerimos estos medios según lo que marcaste antes. Guardalos para que tu tienda los ofrezca.
+          </p>
+          <Button variant="primary" onClick={() => void save(methods)}>Guardar medios de pago</Button>
+        </Card>
+      ) : null}
+
+      <div className="grid gap-4 md:grid-cols-2">
+        {MODES.map(({ key, title, icon: ModeIcon, enabled }) => {
+          const on = Boolean(store?.[enabled]);
           return (
-            <button
-              key={key}
-              type="button"
-              role="checkbox"
-              aria-checked={on}
-              onClick={() => void toggle(key)}
-              className={`relative flex flex-col gap-2 rounded-[var(--panel-radius-card)] border-2 p-5 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[color:var(--panel-focus-ring)] ${
-                on
-                  ? "border-[color:var(--panel-accent)] bg-[color:var(--panel-accent-soft)]"
-                  : "border-[color:var(--panel-border)] bg-[color:var(--panel-surface)] hover:border-[color:var(--panel-border-strong)]"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`absolute right-4 top-4 flex h-5 w-5 items-center justify-center rounded-[6px] border-2 ${
-                  on ? "border-[color:var(--panel-accent)] bg-[color:var(--panel-accent)] text-white" : "border-[color:var(--panel-border-strong)]"
-                }`}
-              >
-                {on ? <Check className="h-3.5 w-3.5" /> : null}
-              </span>
-              <Icon className="h-6 w-6 text-[color:var(--panel-accent)]" aria-hidden="true" />
-              <span className="text-[15px] font-semibold text-[color:var(--panel-text)]">{title}</span>
-              <span className="pr-4 text-sm text-[color:var(--panel-text-secondary)]">{text}</span>
-              <span className="mt-1 text-xs font-semibold text-[color:var(--panel-text-muted)]">{status}</span>
-            </button>
+            <Card key={key} className={`grid content-start gap-3 ${on ? "" : "opacity-60"}`}>
+              <h3 className="flex items-center gap-2 text-[15px] font-semibold text-[color:var(--panel-text)]">
+                <ModeIcon className="h-4 w-4 text-[color:var(--panel-accent)]" aria-hidden="true" />
+                {title}
+              </h3>
+              {!on ? (
+                <p className="text-sm text-[color:var(--panel-text-secondary)]">Esta forma de entrega está apagada en tu tienda.</p>
+              ) : null}
+              <div role="group" aria-label={`Medios de pago para ${title.toLowerCase()}`} className="grid gap-2">
+                {METHODS_BY_MODE[key].map(({ code, title: methodTitle, text, pending }) => {
+                  const checked = methods[key].includes(code as PaymentMethodCode);
+                  const Icon = code === "MERCADO_PAGO" ? CreditCard : Banknote;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      disabled={!on}
+                      onClick={() => void save(toggleMethod(methods, key, code))}
+                      className={`relative flex gap-3 rounded-[var(--panel-radius-card)] border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[color:var(--panel-focus-ring)] disabled:cursor-not-allowed ${
+                        checked
+                          ? "border-[color:var(--panel-accent)] bg-[color:var(--panel-accent-soft)]"
+                          : "border-[color:var(--panel-border)] bg-[color:var(--panel-surface)] hover:border-[color:var(--panel-border-strong)]"
+                      }`}
+                    >
+                      <Icon className="mt-0.5 h-5 w-5 shrink-0 text-[color:var(--panel-accent)]" aria-hidden="true" />
+                      <span className="grid gap-0.5 pr-6">
+                        <span className="text-sm font-semibold text-[color:var(--panel-text)]">
+                          {methodTitle}
+                          {pending ? <span className="ml-2 rounded-full bg-[color:var(--panel-surface-muted)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--panel-text-muted)]">Próximamente</span> : null}
+                        </span>
+                        <span className="text-[13px] text-[color:var(--panel-text-secondary)]">{text}</span>
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`absolute right-4 top-4 flex h-5 w-5 items-center justify-center rounded-[6px] border-2 ${
+                          checked ? "border-[color:var(--panel-accent)] bg-[color:var(--panel-accent)] text-white" : "border-[color:var(--panel-border-strong)]"
+                        }`}
+                      >
+                        {checked ? <Check className="h-3.5 w-3.5" /> : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
           );
         })}
       </div>
+
       {error ? (
         <p role="alert" className="text-sm text-[color:var(--panel-danger-text)]">
           {error}
+        </p>
+      ) : null}
+      {saved && missing.length ? (
+        <p role="status" className="text-sm text-[color:var(--panel-warning-text)]">
+          Para {missing.join(" y ")} no hay ningún medio que tus clientes puedan usar hoy: el checkout no deja avanzar con esa modalidad.
         </p>
       ) : null}
 
       <Card variant="muted" className="grid gap-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-[color:var(--panel-text)]">
           <ShieldAlert className="h-4 w-4 text-[color:var(--panel-warning-text)]" aria-hidden="true" />
-          Tu tienda no va a aceptar pedidos hasta tener un medio de pago conectado y verificado
+          Todavía no se cobra nada desde la tienda
         </h3>
-        <ol className="list-decimal space-y-1 pl-5 text-sm text-[color:var(--panel-text-secondary)]">
-          <li>Conectar tu cuenta del medio elegido (próxima etapa).</li>
-          <li>Hacer una compra de prueba para verificar que el cobro llega.</li>
-          <li>Publicar la tienda.</li>
-        </ol>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-[color:var(--panel-text-secondary)]">
+          <li>Un pedido en efectivo no queda pagado al crearse: lo marca como cobrado una persona autorizada de tu equipo.</li>
+          <li>Mercado Pago se conecta en la etapa de pagos, con una compra de prueba antes de publicar.</li>
+        </ul>
       </Card>
     </div>
   );

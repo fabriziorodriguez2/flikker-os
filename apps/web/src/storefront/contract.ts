@@ -228,6 +228,12 @@ export interface StorefrontLinks {
   brandBase: string | null;
   /** C3.1 — Cotización del carrito (POST). */
   cartQuote: string;
+  /** C3.2 — Página del checkout. */
+  checkout: string;
+  /** C3.2 — Cotización final del checkout (POST). */
+  checkoutQuote: string;
+  /** C3.2 — Búsqueda de la dirección de entrega (POST). */
+  checkoutAddress: string;
 }
 
 export const productHref = (links: StorefrontLinks, slug: string) => `${links.productBase}/${encodeURIComponent(slug)}`;
@@ -239,4 +245,123 @@ export function brandSrc(links: StorefrontLinks, kind: "logo" | "cover", image: 
   if (!image) return null;
   if ("url" in image) return image.url;
   return links.brandBase ? `${links.brandBase}/${kind}?v=${encodeURIComponent(image.version)}` : null;
+}
+
+// ── C3.2 — Checkout (espejo de StorefrontCheckoutQuote de la API) ──
+
+export type FulfillmentMode = "PICKUP" | "DELIVERY";
+export type PaymentMethodCode = "CASH_ON_PICKUP" | "CASH_ON_DELIVERY" | "MERCADO_PAGO";
+export type CheckoutStep = "cart" | "buyer" | "fulfillment" | "address" | "payment" | "summary";
+
+export interface CheckoutNotice {
+  code: string;
+  message: string;
+  step: CheckoutStep;
+}
+
+export interface CheckoutModeOperation {
+  mode: FulfillmentMode;
+  enabled: boolean;
+  open: boolean | null;
+  opensAt: string | null;
+  hoursToday: { open: string; close: string }[];
+  available: boolean;
+  reason: string | null;
+}
+
+export interface CheckoutPaymentOption {
+  code: PaymentMethodCode;
+  label: string;
+  description: string;
+  selectable: boolean;
+  unavailableReason: string | null;
+}
+
+export interface WithdrawalRight {
+  regime: "LEY_17250_ART16" | "LEY_20531_ART108";
+  days: number;
+  dayKind: "HABILES" | "CORRIDOS";
+  summary: string;
+  details: string[];
+  exceptions: string[];
+  exceptionsNote: string;
+  upcoming: string | null;
+  buttonRequired: boolean;
+  sources: { label: string; url: string }[];
+}
+
+export type DeliveryStatus = "NEEDS_ADDRESS" | "NEEDS_CONFIRMATION" | "COVERED" | "NOT_COVERED" | "OUTSIDE_AREA";
+
+export interface CheckoutQuote {
+  version: number;
+  demo: boolean;
+  canPlaceOrder: false;
+  placeOrderLabel: string;
+  ready: boolean;
+  quotedAt: string;
+  quoteHash: string;
+  currency: string;
+  cart: CartQuote;
+  store: {
+    name: string;
+    legalName: string | null;
+    published: boolean;
+    address: string | null;
+    city: string | null;
+    region: string | null;
+    phone: string | null;
+    email: string | null;
+    coordinates: { lat: number; lng: number } | null;
+    buyerInstructions: string | null;
+    cancellationPolicy: string | null;
+  };
+  operation: { accepting: boolean; modes: Record<FulfillmentMode, CheckoutModeOperation> };
+  fulfillment: FulfillmentMode | null;
+  pickup: {
+    address: string | null;
+    hoursToday: { open: string; close: string }[];
+    readyInMinutes: number | null;
+    instructions: string | null;
+  } | null;
+  delivery: {
+    status: DeliveryStatus;
+    neighborhood: { id: string; name: string } | null;
+    zone: { name: string; etaMinMinutes: number | null; etaMaxMinutes: number | null } | null;
+    fee: string | null;
+    freeShippingFrom: string | null;
+    freeShippingApplied: boolean;
+    missingForFreeShipping: string | null;
+    address: { text: string; apartment: string | null; instructions: string | null; lat: number; lng: number } | null;
+  } | null;
+  minimum: { amount: string | null; met: boolean; missing: string | null };
+  payment: { options: CheckoutPaymentOption[]; selected: PaymentMethodCode | null; selectedLabel: string | null };
+  buyer: { valid: boolean; errors: { field: "name" | "phone" | "email"; message: string }[] };
+  consent: {
+    version: string;
+    orderNotice: string;
+    whatsapp: string;
+    email: string;
+    note: string;
+    whatsappGranted: boolean;
+    emailGranted: boolean;
+  };
+  notes: string | null;
+  totals: { subtotal: string; deliveryFee: string; total: string };
+  warnings: CheckoutNotice[];
+  blockers: CheckoutNotice[];
+  legal: { withdrawal: WithdrawalRight; cancellation: string };
+  loyalty: { offered: boolean };
+}
+
+export interface CheckoutAddressResult {
+  status: "FOUND" | "NOT_FOUND" | "GEOCODER_UNAVAILABLE" | "INTERSECTION_UNRESOLVED";
+  attribution: string | null;
+  results: {
+    label: string;
+    lat: number;
+    lng: number;
+    precision: "EXACT" | "APPROXIMATE";
+    neighborhood: { id: string; name: string } | null;
+    needsConfirmation: boolean;
+  }[];
 }
