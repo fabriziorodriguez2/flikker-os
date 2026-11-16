@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { Eye } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { useIsOwnerOrAdmin } from "@/app/(panel)/role-context";
 
 const TABS = [
   { href: "/dashboard/commerce", label: "Tienda", exact: true },
+  { href: "/dashboard/commerce/pedidos", label: "Pedidos", everyone: true },
   { href: "/dashboard/commerce/productos", label: "Productos" },
   { href: "/dashboard/commerce/categorias", label: "Categorías" },
   { href: "/dashboard/commerce/adicionales", label: "Adicionales" },
@@ -15,12 +17,14 @@ const TABS = [
 /** Navegación interna de Commerce, con acceso a la vista previa de la tienda. */
 export default function CommerceSubnav() {
   const pathname = usePathname() ?? "";
+  const canManage = useIsOwnerOrAdmin();
+  const tabs = canManage ? TABS : TABS.filter((t) => "everyone" in t && t.everyone);
   return (
     <div className="flex items-end gap-3">
     <nav aria-label="Secciones de la tienda" className="-mx-1 min-w-0 flex-1 overflow-x-auto">
       <ul className="flex min-w-max gap-1 border-b border-[color:var(--panel-border)] px-1">
-        {TABS.map((tab) => {
-          const active = tab.exact ? pathname === tab.href : pathname.startsWith(tab.href);
+        {tabs.map((tab) => {
+          const active = "exact" in tab && tab.exact ? pathname === tab.href : pathname.startsWith(tab.href);
           return (
             <li key={tab.href}>
               <Link
@@ -39,6 +43,7 @@ export default function CommerceSubnav() {
         })}
       </ul>
     </nav>
+      {canManage ? (
       <Link
         href="/dashboard/commerce/vista-previa"
         aria-current={pathname.startsWith("/dashboard/commerce/vista-previa") ? "page" : undefined}
@@ -48,6 +53,7 @@ export default function CommerceSubnav() {
         <span className="hidden sm:inline">Vista previa de mi tienda</span>
         <span className="sm:hidden">Vista previa</span>
       </Link>
+      ) : null}
     </div>
   );
 }

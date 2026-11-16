@@ -14,6 +14,7 @@ import {
   type MediaItem,
 } from "./catalog-format";
 import ConfirmDialog from "./confirm-dialog";
+import { RoleProvider } from "@/app/(panel)/role-context";
 import PhotoManager from "../productos/photo-manager";
 
 jest.mock("next/navigation", () => ({ usePathname: () => "/dashboard/commerce/productos/abc" }));
@@ -137,8 +138,24 @@ describe("C2.2 — catálogo en el panel", () => {
   });
 
   it("sub-navegación: Productos activo dentro de un producto", () => {
-    const html = renderToStaticMarkup(<CommerceSubnav />);
+    const html = renderToStaticMarkup(
+      <RoleProvider role="OWNER">
+        <CommerceSubnav />
+      </RoleProvider>,
+    );
     expect(html).toMatch(/aria-current="page"[^>]*>Productos</);
     expect(html).toContain("Categorías");
+    expect(html).toContain("Pedidos");
+  });
+
+  it("sub-navegación: un operador solo ve Pedidos (sin catálogo ni vista previa)", () => {
+    const html = renderToStaticMarkup(
+      <RoleProvider role="OPERATOR">
+        <CommerceSubnav />
+      </RoleProvider>,
+    );
+    expect(html).toContain("Pedidos");
+    expect(html).not.toContain("Categorías");
+    expect(html).not.toContain("Vista previa");
   });
 });

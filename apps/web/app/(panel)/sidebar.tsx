@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, MessagesSquare, Sparkles, Store, X } from "lucide-react";
+import { Bell, ClipboardList, MessagesSquare, Sparkles, Store, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { SessionMembership } from "@/lib/auth";
 import BusinessLogo from "@/components/business/business-logo";
@@ -185,6 +185,8 @@ export interface NavItem {
   proFeature?: string;
   /** Entrada de Flikker Commerce: su etiqueta depende del estado del módulo. */
   commerceEntry?: boolean;
+  /** Solo con Commerce encendido (C3.3: bandeja de pedidos). */
+  commerceEnabledOnly?: boolean;
   /** Resuelta por `resolveNavSections`, nunca escrita a mano. */
   badge?: NavBadge;
 }
@@ -328,6 +330,13 @@ const CHECKIN_V2_NAV: NavSection[] = [
         icon: <Store className="h-[18px] w-[18px]" strokeWidth={1.8} />,
         roles: MANAGERS,
         commerceEntry: true,
+      },
+      {
+        // Lo usa quien atiende: dueño, administradores y operadores.
+        href: "/dashboard/commerce/pedidos",
+        label: "Pedidos",
+        icon: <ClipboardList className="h-[18px] w-[18px]" strokeWidth={1.8} />,
+        commerceEnabledOnly: true,
       },
     ],
   },
@@ -480,7 +489,9 @@ export function resolveNavSections(options: {
           (item) =>
             (!item.impersonatorOnly || options.isImpersonating) &&
             (!item.roles ||
-              (options.role !== null && item.roles.includes(options.role))),
+              (options.role !== null && item.roles.includes(options.role))) &&
+            (!item.commerceEnabledOnly ||
+              (options.commerce != null && options.commerce.status !== "DISABLED")),
         )
         .map((item) =>
           item.commerceEntry
@@ -516,8 +527,11 @@ export function NavBadgePill({
   );
 }
 
-function isItemActive(pathname: string, href: string) {
-  return href === "/dashboard" ? pathname === href : pathname.startsWith(href);
+export function isItemActive(pathname: string, href: string, siblings: string[] = []) {
+  if (href === "/dashboard") return pathname === href;
+  if (!pathname.startsWith(href)) return false;
+  // Gana la entrada más específica ("/dashboard/commerce/pedidos" sobre "/dashboard/commerce").
+  return !siblings.some((other) => other.length > href.length && other.startsWith(href) && pathname.startsWith(other));
 }
 
 export default function Sidebar(props: SidebarProps) {
@@ -535,6 +549,7 @@ export default function Sidebar(props: SidebarProps) {
     isPlatformAdmin: props.isPlatformAdmin,
     commerce: props.commerce,
   });
+  const allHrefs = sections.flatMap((s) => s.items.map((i) => i.href));
 
   // Listen for hamburger toggle events from the header
   useEffect(() => {
@@ -645,7 +660,7 @@ export default function Sidebar(props: SidebarProps) {
               ) : null}
 
               {section.items.map((item) => {
-                const active = isItemActive(pathname, item.href);
+                const active = isItemActive(pathname, item.href, allHrefs);
                 const isProLocked = Boolean(item.proFeature && !isPro);
                 const className = `flex min-h-11 items-center gap-3 rounded-[12px] px-3 py-2.5 text-[14px] font-semibold transition-colors duration-150 ${
                   active

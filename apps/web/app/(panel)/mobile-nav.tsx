@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { resolveNavSections, type CommerceNavState } from "./sidebar";
+import { isItemActive, resolveNavSections, type CommerceNavState } from "./sidebar";
 import ProBadge from "@/components/panel/pro-badge";
 import { useUpgradeModal } from "@/components/panel/upgrade-modal-provider";
 
@@ -45,10 +45,7 @@ export default function MobileNav({
     <nav className="relative z-20 overflow-hidden rounded-[16px] border border-[#E4E5EB] bg-[#F8F8FA] px-2.5 py-2 shadow-[0_7px_20px_rgba(42,40,67,0.08)] lg:hidden">
       <div className="flikker-scrollbar-hidden relative flex gap-1.5 overflow-x-auto">
         {items.map((item) => {
-          const isActive =
-            item.href === "/dashboard"
-              ? pathname === "/dashboard"
-              : pathname.startsWith(item.href);
+          const isActive = isItemActive(pathname, item.href, items.map((i) => i.href));
           const isProLocked = Boolean(item.proFeature && !isPro);
 
           const className = `inline-flex shrink-0 items-center gap-2 rounded-[12px] border px-3.5 py-2 text-xs font-semibold transition-all ${
