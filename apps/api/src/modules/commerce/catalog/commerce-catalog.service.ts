@@ -302,12 +302,17 @@ export class CommerceCatalogService {
     const store = await this.store(businessId);
     const now = new Date();
     const where: Prisma.CommerceProductWhereInput = { storeId: store.id };
+    // Un grupo obligatorio imposible de completar agota a todos sus productos.
+    const blocked = await this.blockedGroupIds(store.id, now);
     // Con variantes, "agotado" = ninguna variante vendible (el stock propio no cuenta).
     const soldOut: Prisma.CommerceProductWhereInput = {
       OR: [
         { soldOutUntil: { gt: now } },
         { hasVariants: false, trackStock: true, stockQuantity: { lte: 0 } },
         { hasVariants: true, variants: { none: availableVariantWhere(now) } },
+        ...(blocked.length
+          ? [{ modifierGroups: { some: { groupId: { in: blocked } } } }]
+          : []),
       ],
     };
     switch (query.status ?? 'ALL') {
@@ -342,6 +347,9 @@ export class CommerceCatalogService {
               },
             ],
           },
+          ...(blocked.length
+            ? [{ modifierGroups: { none: { groupId: { in: blocked } } } }]
+            : []),
         ];
         break;
     }
@@ -1042,6 +1050,22 @@ export class CommerceCatalogService {
       });
     }
     return result;
+  }
+
+  /**
+   * Grupos (no archivados) de la tienda que hoy no se pueden completar: un
+   * obligatorio sin opciones disponibles suficientes, o una configuración
+   * imposible. Los productos que los usan no se pueden vender. Se calcula
+   * con las mismas reglas que la cotización (`groupIssue`), no con SQL aparte.
+   */
+  async blockedGroupIds(storeId: string, now: Date): Promise<string[]> {
+    const groups = await this.prisma.commerceModifierGroup.findMany({
+      where: { storeId, archivedAt: null, products: { some: {} } },
+      include: { options: { where: { archivedAt: null } } },
+    });
+    return groups
+      .filter((g) => groupIssue(g as unknown as PricingGroup, now))
+      .map((g) => g.id);
   }
 
   /** Duplicar: variantes (con su eje) y grupos asociados; las variantes con IDs nuevos. */
