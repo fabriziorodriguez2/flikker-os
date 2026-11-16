@@ -1,6 +1,6 @@
 # Flikker Commerce — C3: carrito, checkout y pedidos (diseño técnico)
 
-Estado: **diseño para revisión. No hay nada de C3 implementado.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
+Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito) en desarrollo; C3.2 a C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
 
 Principios que guían todo el diseño:
 
@@ -118,32 +118,36 @@ flowchart LR
 
 ### 3.1 Carrito (C3.1)
 
-**Dónde vive:** en el navegador (`localStorage`), con una clave por tienda (`flk-cart:{subdominio}`).
+**Dónde vive:** en el navegador (`localStorage`), con una clave por tienda **y por modo**: `flk-cart:v1:{modo}:{id de la tienda}`. La API entrega ese alcance (`ordering.cartScope`); así el carrito de la vista previa del dueño nunca se mezcla con el de la tienda pública, y dos tiendas nunca comparten carrito aunque cambien de subdominio. Si el almacenamiento no está disponible (navegación privada estricta), el carrito funciona en memoria y lo avisa.
 
 **Por qué no en la base:**
 - un carrito abandonado no cuesta nada ni ensucia datos;
 - no hay escrituras anónimas que se puedan abusar;
 - no reserva stock: reservar al agregar al carrito es la causa clásica de reservas eternas.
 
-**Qué guarda cada línea:** `{ lineKey, productId, variantId, optionIds[], quantity, seenUnitPrice, seenName, addedAt }`.
-- `lineKey` es un hash de producto + variante + adicionales ordenados. Agregar la misma combinación suma cantidad, no crea otra línea.
+**Qué guarda cada línea:** `{ key, productId, slug, variantId, optionIds[], quantity, seen: { name, unitPrice, currency }, addedAt }`. **Ningún dato personal**: ni nombre, ni teléfono, ni dirección.
+- `key` sale de producto + variante + adicionales ordenados. Agregar la misma combinación suma cantidad, no crea otra línea; editar una línea hasta igualar otra las une.
 - `seenUnitPrice` y `seenName` **solo** sirven para avisar "el precio cambió"; nunca se usan para cobrar.
 
-**Validación:** `POST /public/stores/{sub}/cart/quote` recibe las líneas y responde por cada una:
-- el resultado de `quoteSelection()`: `ok`, errores con código, precio unitario, total y nombre actual;
-- el subtotal del carrito;
-- la moneda.
+**Validación:** `POST /public/stores/{sub}/cart/quote` (y su gemela de la vista previa, `POST /commerce/storefront/preview/cart/quote`) recibe las líneas y responde por cada una:
+- estado: `OK`, `INVALID` (selección incompleta o inválida), `UNAVAILABLE` (agotado) o `REMOVED` (el producto ya no se vende o no es de esta tienda);
+- el resultado de `quoteSelection()`: errores con código, precio unitario y total de la línea, con nombre, variante y adicionales **actuales**;
+- la foto principal;
+- el subtotal (solo de líneas `OK`, en Decimal), la cantidad total y si el carrito entero es válido.
+
+Además controla el stock **sumando todas las líneas** del mismo producto o variante (dos líneas con adicionales distintos usan el mismo stock), sin revelar cuántas unidades quedan.
 
 No escribe nada. Se llama al abrir la tienda, al abrir el carrito y en cada cambio, con un debounce de 300 ms.
 
 **Lo que ve el comprador:**
 - precio unitario, adicionales elegidos, cantidad (−/+), subtotal por línea y total;
 - **cambios detectados**:
-  - "El precio de *Latte* cambió de $ 150 a $ 170";
+  - "El precio de *Latte* cambió de $ 150 a $ 170": si **subió**, hay que confirmarlo ("Aceptar precios nuevos") antes de seguir; si bajó, solo se informa;
   - "*Medialuna* se agotó. Quitala para seguir";
   - "La opción *Leche de almendras* ya no está disponible. Elegí otra" (lleva al detalle del producto con la selección precargada);
   - "Este producto ya no se vende" (si fue archivado o pausado).
 - Una línea con error bloquea el checkout hasta que se corrige o se quita.
+- Si la red falla, se conserva el carrito y el último total calculado se marca "sin actualizar", con "Reintentar"; no se puede seguir hasta tener un total confirmado por el servidor.
 
 **Límites:** hasta 30 líneas, cantidad 1–99 por línea (como ya valida `quoteSelection`) y 200 unidades en total.
 
@@ -152,7 +156,9 @@ No escribe nada. Se llama al abrir la tienda, al abrir el carrito y en cada camb
 - si pasaron 14 días sin tocarlo;
 - después de un pedido confirmado.
 
-En la UI, el `SelectionPanel` de C2.4 ya tiene el lugar del botón (`onAdd`). C3.1 lo conecta. El carrito es un panel lateral en escritorio y una hoja inferior en el celular, con el total siempre visible.
+En la UI, el `SelectionPanel` de C2.4 ya tiene el lugar del botón (`onAdd`). C3.1 lo conecta y suma la cantidad. El carrito es un panel lateral en escritorio y una hoja inferior en el celular, con el total siempre visible.
+
+**Dónde está activo en C3.1:** solo en la **vista previa privada** del comercio, en **modo demostración** ("Así lo verían tus clientes. No se crean pedidos ni se cobra"). En la tienda pública el carrito sigue apagado (`ordering.cart = "off"`) hasta que haya pedidos reales; el botón "Continuar" no existe todavía (llega con C3.2).
 
 ### 3.2 Checkout (C3.2)
 
@@ -234,8 +240,9 @@ Todo es nuevo y aditivo. Los nombres de tabla van en `snake_case`, como el resto
 |---|---|
 | `next_order_number Int @default(1)` | Número público por tienda (#1, #2, …): legible, pero **nunca sirve para buscar un pedido** desde afuera |
 | `orders_paused_until DateTime?`, `orders_paused_reason String?` | "Pausar pedidos" por un rato o hasta reabrir. La tienda se sigue viendo, con "No estamos tomando pedidos ahora" |
-| `acceptance_timeout_minutes Int @default(20)` | Cuánto puede esperar un pedido sin respuesta antes de vencer (decisión D3) |
-| `attention_alert_minutes Int @default(5)` | A partir de cuándo alertar por un pedido sin atender |
+| `acceptance_timeout_minutes Int @default(20)` | Cuánto puede esperar un pedido **no cobrado** sin respuesta antes de vencer (D3). Configurable por negocio |
+| `attention_alert_minutes Int @default(5)` | A partir de cuándo alertar por un pedido sin atender (D3) |
+| `payment_methods Json` | Medios aceptados **por modalidad** (D1): `{ pickup: ["ONLINE","CASH","CARD_ON_SITE"], delivery: ["ONLINE","CASH"] }`. Validado contra una lista cerrada; reemplaza a la intención de C1 (`paymentIntent`), que solo se usa como valor inicial sugerido |
 
 **`CommerceOrder`:**
 
@@ -258,7 +265,10 @@ Todo es nuevo y aditivo. Los nombres de tabla van en `snake_case`, como el resto
 | `expires_at` | Vencimiento del estado pendiente actual (pago o aceptación) |
 | `estimated_ready_at` | `placed_at + prepTimeMinutes`, ajustable al aceptar |
 | `cancel_reason` (código), `cancel_note`, `cancelled_by` (`BUYER` \| `STORE` \| `SYSTEM`) | |
-| `needs_attention` (código, nullable) | `REFUND_REQUIRED`, `PAID_AFTER_CANCEL`, `AMOUNT_MISMATCH`, … (ver §11) |
+| `needs_attention` (código, nullable) | `REFUND_REQUIRED`, `PAID_AFTER_CANCEL`, `AMOUNT_MISMATCH`, `PAID_UNANSWERED`, … (ver §11) |
+| `requested_for DateTime?` | **Reservado para pedidos programados (D2).** En C3 siempre null ("lo antes posible"). Los vencimientos, la capacidad y la bandeja ya lo consideran opcional, así que agregar programados no cambia el modelo |
+| `claimed_at?`, `claim_source?` | Compra de invitado vinculada después a Mi Flikker (D4, §8) |
+| `pii_anonymized_at?` | Fecha en que se anonimizaron los datos personales (D5, §9) |
 | `version Int` | Bloqueo optimista para las transiciones |
 | `created_at`, `updated_at` | |
 
@@ -308,6 +318,20 @@ Cada webhook se registra antes de procesarse.
 - `dedupe_key` (único: `{orderId}:{evento}:{audiencia}:{canal}`);
 - `status`, `attempts`, `next_attempt_at`, `sent_at?`, `error_class?`.
 
+**`CommerceOrderRequest`** registra lo que el comprador pide después de la aceptación (D6):
+- `id`, `order_id`, `business_id`;
+- `type`: `CANCELLATION` (antes de entregar), `RETURN` (devolución), `WITHDRAWAL` (derecho de arrepentimiento, §4.6);
+- `status`: `OPEN` → `ACCEPTED` | `DECLINED` | `WITHDRAWN_BY_BUYER`;
+- `buyer_message`, `store_response`, `decided_by_user_id?`, `decided_at?`, `legal_basis?` (si se rechaza, el motivo elegido de una lista cerrada);
+- `created_at`, más un comprobante con número que se le muestra y envía al comprador.
+
+Una solicitud **nunca se rechaza sola**: siempre la decide una persona del comercio, con motivo y auditoría.
+
+**`CommerceOrderClaim`** es la vinculación posterior de una compra de invitado a Mi Flikker (D4):
+- `order_id` (único);
+- `flikker_account_id`, `verified_phone_hash`;
+- `status` (`PENDING_OTP` \| `LINKED` \| `REJECTED`), `attempts`, `expires_at`, `created_at`.
+
 **`CommercePushSubscription`** (C3.4, preparado): `user_id`, `business_id`, `endpoint` (único), `keys`, `created_at`, `revoked_at`.
 
 **Migraciones** (todas aditivas y solo locales hasta tu autorización):
@@ -316,8 +340,8 @@ Cada webhook se registra antes de procesarse.
 |---|---|---|
 | C3.1 | — | Sin base de datos |
 | C3.2 | `…_commerce_checkout_consent` | Valor `COMMERCE_CHECKOUT` en `ConsentSource` |
-| C3.3 | `…_commerce_orders` | Pedidos, líneas, eventos, reservas, pagos, columnas nuevas de la tienda y enums |
-| C3.4 | `…_commerce_order_notifications` | Outbox y suscripciones push |
+| C3.3 | `…_commerce_orders` | Pedidos, líneas, eventos, reservas, pagos, solicitudes, columnas nuevas de la tienda (medios por modalidad, plazos) y enums |
+| C3.4 | `…_commerce_order_notifications` | Outbox, suscripciones push y reclamos de compras de invitado |
 | C3.5 | `…_commerce_payment_events` | Registro de webhooks, para dejarlo listo para C4 |
 
 ### 4.2 Snapshot histórico
@@ -341,8 +365,8 @@ stateDiagram-v2
   PENDING_PAYMENT --> CANCELLED: el comprador desiste
   PENDING_ACCEPTANCE --> ACCEPTED: comercio acepta
   PENDING_ACCEPTANCE --> REJECTED: comercio rechaza (motivo)
-  PENDING_ACCEPTANCE --> EXPIRED: nadie respondió a tiempo
-  PENDING_ACCEPTANCE --> CANCELLED: el comprador cancela
+  PENDING_ACCEPTANCE --> EXPIRED: nadie respondió a tiempo (solo si NO está cobrado)
+  PENDING_ACCEPTANCE --> CANCELLED: el comprador cancela (con gestión del pago)
   ACCEPTED --> PREPARING
   ACCEPTED --> READY_FOR_PICKUP: retiro
   ACCEPTED --> OUT_FOR_DELIVERY: delivery
@@ -383,6 +407,13 @@ stateDiagram-v2
 - Cancelar o rechazar un pedido `PAID` lo deja en `REFUND_REQUIRED`, con advertencia en la confirmación: "Este pedido ya está cobrado ($ 870). Cancelarlo no devuelve el dinero automáticamente: vas a tener que hacer la devolución".
 - Un pago que llega **después** de que el pedido venció o se canceló no lo revive. Queda `PAID` sobre un pedido cerrado → `needs_attention = PAID_AFTER_CANCEL` → `REFUND_REQUIRED` y alerta.
 - `COMPLETED` exige `FULFILLED` y `PAID`.
+- **Pedido cobrado sin respuesta (D3):** nunca vence ni se cancela solo. Al pasar `acceptance_timeout_minutes` queda `needs_attention = PAID_UNANSWERED`: alertas que escalan (panel, email al dueño, vista de administradores de Flikker) y la página del comprador explica "El comercio todavía no confirmó tu pedido" con la opción "Pedir la cancelación" (que abre la devolución). Solo los pedidos **no cobrados** (offline, o online sin pago) vencen automáticamente.
+- **Pausas y horarios (D3):** no se puede crear un pedido con la tienda cerrada o pausada. Pausar o cerrar no cancela los pendientes: siguen su curso y sus plazos normales.
+- **Cancelación del comprador (D6):**
+  - antes de que el comercio acepte: la cancela él mismo desde el seguimiento. Si no hay cobro (`PENDING_OFFLINE`, o `PENDING` sin pago), queda cerrada (`VOIDED` / `EXPIRED`). Si está cobrado, se cancela y el pago pasa a `REFUND_REQUIRED` (en C4, devolución automática por API; en C3, manual con alerta). Si el pago está "en proceso" (`PENDING` con el proveedor), se espera la respuesta antes de cerrar, para no dejar un cobro huérfano;
+  - después de la aceptación: no cancela directo; **solicita** cancelación o devolución (`CommerceOrderRequest`), y el comercio la acepta o la rechaza con motivo;
+  - siempre puede ejercer el derecho de arrepentimiento (§4.6).
+- **Pago en efectivo o con tarjeta en el local (D1):** el pedido nace `PENDING_OFFLINE` y **no** se considera pagado. Solo `OWNER` o `ADMIN` (u `OPERATOR` si el dueño se lo habilita explícitamente) marcan "Cobrado", con importe y medio, y queda en `CommerceOrderEvent` y en `AuditLog`. Aceptar, preparar o entregar no cambia el pago, y marcar cobrado no cambia el estado operativo.
 
 ### 4.4 Quién puede hacer qué
 
@@ -391,11 +422,13 @@ stateDiagram-v2
 | Aceptar, marcar en preparación, listo, en camino, entregado o retirado | `OWNER`, `ADMIN`, `OPERATOR` | Estado de origen válido |
 | Rechazar (antes de aceptar) | `OWNER`, `ADMIN`, `OPERATOR` | Motivo obligatorio |
 | Cancelar un pedido aceptado | `OWNER`, `ADMIN` | Motivo obligatorio; advertencia si está cobrado |
-| Marcar "Cobrado" (offline) | `OWNER`, `ADMIN`, `OPERATOR` | Pedido no final |
+| Marcar "Cobrado" (offline) | `OWNER`, `ADMIN` (y `OPERATOR` solo si el dueño lo habilita) | Pedido no final; importe y medio; auditoría |
+| Responder una solicitud de cancelación, devolución o arrepentimiento | `OWNER`, `ADMIN` | Motivo obligatorio si se rechaza |
 | Marcar devolución hecha | `OWNER`, `ADMIN` | `REFUND_REQUIRED` |
 | Pausar o reanudar pedidos | `OWNER`, `ADMIN` | |
 | Ver pedidos | Los cuatro roles | `VIEWER` no ve el celular ni el email completos |
-| Cancelar como comprador | Quien tiene el enlace de seguimiento | Solo en `PENDING_PAYMENT` o `PENDING_ACCEPTANCE` |
+| Cancelar como comprador | Quien tiene el enlace de seguimiento | Solo en `PENDING_PAYMENT` o `PENDING_ACCEPTANCE`, con las reglas de pago de §4.3 |
+| Solicitar cancelación, devolución o arrepentimiento | Quien tiene el enlace, o el formulario del botón de arrepentimiento | Cualquier estado posterior a la aceptación |
 
 **Cómo se ejecuta cada transición:**
 - El cliente manda `{ from, to, version, reason? }`.
@@ -429,6 +462,28 @@ stateDiagram-v2
   - "Pago recibido después de cancelar";
   - "El monto cobrado no coincide".
 - **Celular:** misma bandeja en una columna; las acciones son botones grandes fijos abajo del detalle.
+
+### 4.6 Derecho de arrepentimiento (Uruguay)
+
+> **Sujeto a revisión legal.** Según fuentes de prensa y de comercios (no encontré todavía el texto en IMPO), la reforma del art. 16 de la Ley 17.250 rige desde el **1.º de enero de 2027**:
+> - el plazo pasa de 5 días hábiles a **10 días corridos**, contados desde la operación, la entrega o el inicio del servicio;
+> - las tiendas online tienen que mostrar un **"Botón de arrepentimiento"**;
+> - si no se informa el derecho, el plazo no empieza a correr.
+>
+> Las excepciones exactas no están confirmadas. El diseño no las codifica como reglas automáticas.
+
+Cómo se implementa, sin quitarle ningún derecho al consumidor:
+
+- **Botón visible** en la página inicial de cada tienda (pie y menú, siempre visible, con el mismo peso visual que otros enlaces legales) y en la página de seguimiento. Lleva a `/{sub}/arrepentimiento`:
+  - formulario simple: número de pedido + celular o email con el que se compró (o el enlace de seguimiento, que lo completa solo);
+  - no exige iniciar sesión ni justificar el motivo;
+  - genera una `CommerceOrderRequest WITHDRAWAL` y muestra (y envía, si hay email) un **comprobante con número, fecha y hora**;
+  - por privacidad, la respuesta es la misma exista o no el pedido; el comprobante solo se emite si los datos coinciden.
+- **Plazo:** el sistema calcula y muestra "Podés arrepentirte hasta el *dd/mm*", desde `fulfilled_at` (o `placed_at` si corresponde). Pasado el plazo, **igual se puede enviar** la solicitud: el sistema la marca "fuera de plazo" como información para el comercio, nunca la bloquea.
+- **Excepciones:** el comercio puede marcar productos con una causa de una **lista cerrada** (a definir con asesoría legal: perecederos, hechos a medida, etc.). Eso **no** rechaza solicitudes: solo informa al comprador antes de comprar ("Este producto no admite arrepentimiento por …") y le sugiere un motivo al comercio. La decisión final la toma una persona, con motivo y auditoría.
+- **Información previa:** el checkout (C3.2) muestra el derecho y el plazo antes de confirmar, y lo repite en el comprobante del pedido.
+- **Dinero:** una solicitud aceptada sobre un pedido cobrado pasa el pago a `REFUND_REQUIRED` (automático por API en C4).
+- **Publicación:** el botón y la página son requisito del checklist para publicar (§7). No se publica ninguna tienda que venda sin ellos.
 
 ---
 
@@ -547,7 +602,7 @@ interface PaymentProvider {
   - solo con `COMMERCE_PAYMENTS_SIMULATED=1` y nunca con `NODE_ENV=production`; si alguien lo activa en producción, la API no arranca;
   - la página "Pago de prueba" tiene "Aprobar", "Rechazar" y "Dejar pendiente". Envía un webhook firmado con HMAC al **mismo** endpoint y por el **mismo** procesamiento que va a usar Mercado Pago;
   - sirve para probar webhooks repetidos, desordenados, tardíos y con monto distinto, sin dinero real.
-- **Pago al retirar o recibir** (offline): queda `PENDING_OFFLINE` y el comercio marca "Cobrado". Habilitarlo o no en el lanzamiento es la decisión D1.
+- **Pago al retirar o recibir** (offline, D1): cada comercio elige qué medios acepta **en cada modalidad** (por ejemplo, efectivo solo al retirar). El pedido queda `PENDING_OFFLINE` hasta que un usuario autorizado marca "Cobrado" (§4.3).
 
 **Procesamiento de un webhook** (igual en C3 y C4):
 1. Se verifica la firma; si es inválida → 401 y se registra.
@@ -568,7 +623,8 @@ interface PaymentProvider {
 - pagos configurados y verificados;
 - un pedido de prueba completo (simulado) aceptado y entregado desde Pedidos;
 - un canal de aviso al comercio probado (sonido o email);
-- horarios y cobertura válidos.
+- horarios y cobertura válidos;
+- botón y página de arrepentimiento activos, con la información del derecho en el checkout (§4.6).
 
 Aunque el checklist esté completo, publicar queda detrás de `COMMERCE_PUBLISHING_ENABLED`, apagado hasta C4 y tu autorización.
 
@@ -578,7 +634,12 @@ Aunque el checklist esté completo, publicar queda detrás de `COMMERCE_PUBLISHI
 
 - **Evento:** `commerce.order.completed` se emite **solo** en la transición a `COMPLETED` (que implica `FULFILLED` y `PAID`). Nunca por un carrito, un pedido pendiente, uno sin pagar, uno cancelado o uno rechazado.
 - **Una sola recompensa por compra:** el handler hace `DomainEventClaimService.claimOnce('commerce_order_reward', orderId)`. Si el evento se repite (reintento, webhook duplicado, job doble), el segundo intento no hace nada.
-- **A quién:** solo a pedidos con `customer_id`, es decir, comprados con sesión de Mi Flikker, que es una identidad verificada por OTP. Un invitado no suma en el momento (decisión D4). La página de seguimiento puede ofrecer "Sumá esta compra a Mi Flikker" con verificación por código, dentro de los 7 días.
+- **A quién (D4):** solo a pedidos vinculados a una identidad **verificada** de Mi Flikker (`FlikkerAccount`, verificada por OTP). Comprar como invitado siempre es posible, pero no suma en el momento.
+- **Reclamar una compra de invitado (D4)**, desde la página de seguimiento ("Sumá esta compra a Mi Flikker"):
+  1. el código se envía **solo al celular con el que se hizo el pedido**, nunca a uno que escriba quien reclama: así nadie se apropia de la compra de otro;
+  2. al verificarlo, se vincula con una escritura condicional (`UPDATE … WHERE id = :order AND customer_id IS NULL`): una compra se vincula una sola vez, aunque lleguen dos reclamos a la vez;
+  3. si el pedido ya está `COMPLETED`, la recompensa pasa por el mismo `claimOnce('commerce_order_reward', orderId)`: vincular después nunca acredita dos veces;
+  4. límites: 5 intentos de código, vencimiento del código en 10 min, ventana de reclamo de 30 días desde la entrega (a confirmar) y límite por IP.
 - **Qué acredita:** se decide en la integración con Flikker Pass y Benefits, después de C3. Las opciones son un sello por compra, puntos por monto o una "visita" con fuente `commerce`.
 - **Devolución después de acreditar:** se registra `commerce.order.refunded` para que la integración pueda revertir. La reversión se define junto con la integración.
 
@@ -604,7 +665,23 @@ Aunque el checklist esté completo, publicar queda detrás de `COMMERCE_PUBLISHI
 - **nunca** van a logs: se registra el hash del destinatario, como ya hace `MessagingService`;
 - la exportación queda solo para el dueño.
 
-**Retención:** a los 24 meses (decisión D5) se anonimizan nombre, celular, email, dirección y notas. Se conservan totales, líneas y fechas para las métricas del comercio.
+**Conservación (D5, propuesta inicial sujeta a revisión legal):** cada clase de dato tiene su plazo, y se anonimiza por separado:
+
+| Clase | Ejemplos | Propuesta |
+|---|---|---|
+| Contacto del comprador | nombre, celular, email | Anonimizar a los **24 meses** del pedido |
+| Dirección de entrega | texto, referencia, coordenadas | Anonimizar a los **24 meses**; las coordenadas se pueden redondear antes (decidir con legal) |
+| Notas libres | notas al comercio y al repartidor | Igual que el contacto: pueden contener datos personales |
+| Pedido y montos | líneas, totales, impuestos, fechas | Se conservan (obligaciones contables y fiscales; plazo exacto a definir con asesoría) |
+| Pagos y devoluciones | intentos, ids del proveedor, webhooks, devoluciones | Se conservan para conciliación y reclamos (plazo a definir) |
+| Auditoría | `CommerceOrderEvent`, `AuditLog` | Se conservan; los datos personales que contengan se reemplazan por referencias |
+| Solicitudes y arrepentimiento | `CommerceOrderRequest`, comprobantes | Se conservan mientras haya plazo de reclamo (a definir) |
+
+**Cómo se anonimiza:**
+- un job por lotes reemplaza los campos personales por valores neutros (`"Cliente"`, null), marca `pii_anonymized_at` y registra cuántos pedidos tocó, sin listar datos;
+- es idempotente;
+- nunca toca pedidos con un reclamo, devolución o solicitud abierta (quedan retenidos hasta que se cierran);
+- los montos, las líneas y los ids del proveedor quedan intactos, así que las conciliaciones y devoluciones siguen funcionando.
 
 **Abuso:**
 - limitador por IP en `quote`, `preview`, `place` y `track`;
@@ -655,7 +732,11 @@ Aunque el checklist esté completo, publicar queda detrás de `COMMERCE_PUBLISHI
 | El webhook llega dos veces o desordenado | `provider_event_id` único + consulta al proveedor = estado real |
 | Se paga después de vencido o cancelado | El pedido no revive; `REFUND_REQUIRED` + alerta |
 | El monto pagado no coincide | `AMOUNT_MISMATCH`, no avanza, alerta |
-| El comercio no responde | Alerta a los 5 min; vence a los 20 (D3); se libera el stock y se avisa al comprador |
+| El comercio no responde un pedido **no cobrado** | Alerta a los 5 min; vence a los 20 (configurable, D3); se libera el stock y se avisa al comprador |
+| El comercio no responde un pedido **cobrado** | No vence ni se cancela solo: `PAID_UNANSWERED`, alertas que escalan y opción del comprador de pedir la cancelación con devolución (D3) |
+| El comprador cancela mientras el pago online está "en proceso" | Se espera la respuesta del proveedor (o la reconciliación) antes de cerrar; si se aprueba, pasa a `REFUND_REQUIRED` (D6) |
+| Solicitud de arrepentimiento fuera de plazo o de un producto exceptuado | Se recibe igual, con comprobante; el sistema solo informa, decide una persona del comercio (§4.6) |
+| Dos personas reclaman la misma compra de invitado | El código va solo al celular del pedido y la vinculación es condicional: gana una sola (D4) |
 | Dos personas del staff tocan el mismo pedido | Bloqueo optimista: el segundo ve "Este pedido cambió" |
 | El dueño cambia o archiva un producto con pedidos | Los pedidos no cambian (snapshot) |
 | Se edita una zona o su costo con pedidos en curso | Los pedidos conservan la zona y el costo de su snapshot |
@@ -733,15 +814,15 @@ Cada fase termina con commits locales chicos, la suite completa, typecheck, lint
 
 ---
 
-## 14. Decisiones que necesito de vos
+## 14. Decisiones aprobadas (2026-11-16)
 
-| # | Decisión | Propuesta |
+| # | Decisión | Dónde impacta |
 |---|---|---|
-| D1 | ¿Se permite **pago al retirar o recibir** (efectivo, POS o transferencia) además del online? | **Sí**, como opción que cada comercio activa: es habitual en Uruguay y no depende de C4. El pedido queda "Cobro pendiente" hasta que el comercio lo marca |
-| D2 | **Pedidos programados** (para otro horario o día) | **Fuera de C3.** Primero "lo antes posible"; los programados complican capacidad y vencimientos |
-| D3 | Pedido **sin respuesta** del comercio | Alerta a los 5 min y **vence a los 20** (configurable por tienda), con aviso al comprador y stock liberado. La alternativa, solo alertar, deja al comprador esperando sin saber |
-| D4 | Recompensas para **invitados** | Solo para compras con **Mi Flikker** (identidad verificada), con la opción de sumar la compra después verificando el celular. Por celular sin verificar se puede acreditar a otra persona |
-| D5 | **Retención** de datos personales del comprador | Anonimizar a los **24 meses** y conservar totales y líneas |
-| D6 | Cancelación por el **comprador** | Solo mientras el pedido está pendiente (antes de que el comercio lo acepte) |
+| D1 | Pago al retirar o recibir, **configurable por comercio y por modalidad**. Un pedido en efectivo no está pagado al crearse; solo un usuario autorizado confirma el cobro, con auditoría. Operación y pago, independientes | `payment_methods` (§4.1), §4.3, §4.4, §7 |
+| D2 | Pedidos programados **fuera de C3**, sin impedir agregarlos | `requested_for` reservado (§4.1) |
+| D3 | Alerta a los 5 min, vencimiento sugerido a los 20, **configurables por negocio**. Un pedido cobrado nunca vence ni se cancela solo. Se respetan horarios y pausas | §4.1, §4.3, §11 |
+| D4 | Compra sin sesión siempre posible. Recompensas solo con identidad verificada de Mi Flikker. Reclamo posterior con código al celular del pedido, sin apropiaciones ni créditos dobles | `CommerceOrderClaim` (§4.1), §8 |
+| D5 | 24 meses como propuesta inicial para datos personales operativos, **sujeto a revisión legal**. Clases de datos con plazos separados y anonimización segura | §9 |
+| D6 | El comprador cancela solo antes de la aceptación, si el estado del pago lo permite; después, **solicita** cancelación o devolución. Derecho de arrepentimiento con botón visible (reforma vigente desde el 1/1/2027, a confirmar con legal). Ninguna regla elimina derechos del consumidor | `CommerceOrderRequest` (§4.1), §4.3, §4.6 |
 
-Con tu OK sobre el diseño y estas decisiones, empiezo por C3.1, que no toca la base ni el dinero.
+**Para revisión legal antes de publicar tiendas que vendan:** texto final de la reforma del derecho de arrepentimiento y sus excepciones, plazos de conservación por clase de dato (§9), y textos de consentimiento del checkout.
