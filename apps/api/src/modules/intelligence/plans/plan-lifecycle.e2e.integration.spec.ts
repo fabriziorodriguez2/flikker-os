@@ -19,6 +19,12 @@ import { POLICY_VERSION } from '../../policy/policy-rules';
 
 // WhatsApp falso: ningún test de este archivo puede llegar al proveedor real.
 const mockProviderSend = jest.fn();
+
+// Es una cadena de punta a punta contra Postgres real: con la suite completa
+// corriendo en paralelo, un test tarda varias veces más que solo. Con el
+// límite por defecto (5 s) Jest lo cortaba, pero sus envíos seguían en
+// segundo plano y ensuciaban los conteos de los tests siguientes.
+jest.setTimeout(60_000);
 jest.mock('../../../jobs/whatsapp-provider.factory', () => ({
   getWhatsAppProvider: () => ({
     name: 'fake-lifecycle',
@@ -137,6 +143,21 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
   const ago = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
   const later = (d: number) => new Date(NOW.getTime() + d * 86_400_000);
 
+  // Teléfono → negocio, para contar los envíos de CADA negocio: el proveedor
+  // falso es uno solo para todo el archivo y un conteo global se contamina
+  // con lo que haya quedado corriendo de otro test.
+  const phoneOwner = new Map<string, string>();
+  let phoneSeq = 1_000_000 + Math.floor(Math.random() * 7_000_000);
+  const phoneFor = (businessId: string) => {
+    const phone = `+5989${phoneSeq++}`;
+    phoneOwner.set(phone, businessId);
+    return phone;
+  };
+  const sendsFor = (businessId: string) =>
+    mockProviderSend.mock.calls.filter(
+      ([input]) => phoneOwner.get((input as { to: string }).to) === businessId,
+    ).length;
+
   async function business(opts: { execute: boolean; customers?: number }) {
     const id = randomUUID();
     businesses.push(id);
@@ -185,7 +206,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
         data: {
           businessId: id,
           name: `Cliente${i} Apellido`,
-          phoneE164: `+5989${Math.floor(1_000_000 + Math.random() * 8_999_999)}`,
+          phoneE164: phoneFor(id),
           consentEvents: {
             create: {
               businessId: id,
@@ -351,7 +372,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
 
     // Volver a correr el envío no manda nada de nuevo.
     await deliverAll(businessId, NOW);
-    expect(mockProviderSend).toHaveBeenCalledTimes(sent.length);
+    expect(sendsFor(businessId)).toBe(sent.length);
 
     // 3. Vuelven dos contactados (uno por el link del mensaje) y uno del control.
     const sentAssignments = await prisma.retentionAssignment.findMany({
@@ -458,7 +479,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
     });
     expect(assignment.variant.strategyType).toBe('REMINDER');
     expect(assignment.status).toBe('SENT');
-    expect(mockProviderSend).toHaveBeenCalledTimes(1);
+    expect(sendsFor(businessId)).toBe(1);
 
     await prisma.visit.create({
       data: {
@@ -491,7 +512,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
         id: randomUUID(),
         businessId,
         name: `Viejo${i}`,
-        phoneE164: `+5988${Math.floor(1_000_000 + Math.random() * 8_999_999)}`,
+        phoneE164: phoneFor(businessId),
         createdAt: ago(30),
       })),
     });
@@ -520,7 +541,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
     });
     expect(skipped).toBe(0);
     expect(sent).toBeGreaterThan(1);
-    expect(mockProviderSend).toHaveBeenCalledTimes(sent);
+    expect(sendsFor(businessId)).toBe(sent);
   });
 
   describe('pausar, reanudar y cancelar una campaña', () => {
@@ -656,7 +677,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
         (x) => x.status === 'SENT',
       );
       expect(sentB.length).toBeGreaterThan(0);
-      expect(mockProviderSend).toHaveBeenCalledTimes(sentB.length);
+      expect(sendsFor(businessId)).toBe(sentB.length);
 
       // Reanudar con el presupuesto agotado: sigue pausada y dice por qué.
       await prisma.businessPolicy.update({
@@ -753,9 +774,9 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
         after.filter((x) => x.skipReason === 'PLAN_CANCELLED').length,
       ).toBeGreaterThan(0);
 
-      const calls = mockProviderSend.mock.calls.length;
+      const calls = sendsFor(businessId);
       await deliverAll(businessId, later(1));
-      expect(mockProviderSend).toHaveBeenCalledTimes(calls);
+      expect(sendsFor(businessId)).toBe(calls);
       await expect(
         planControl.cancel(businessId, plan.id, userId, NOW),
       ).rejects.toThrow('ya terminó');
@@ -788,7 +809,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
     expect(
       await prisma.retentionAssignment.count({ where: { businessId } }),
     ).toBe(0);
-    expect(mockProviderSend).not.toHaveBeenCalled();
+    expect(sendsFor(businessId)).toBe(0);
   });
 
   it('si se apaga la ejecución a mitad de camino, lo pendiente no sale', async () => {
@@ -800,7 +821,7 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
       data: { autonomyPlannerExecutionEnabled: false },
     });
     await deliverAll(businessId, NOW);
-    expect(mockProviderSend).not.toHaveBeenCalled();
+    expect(sendsFor(businessId)).toBe(0);
     expect(
       await prisma.retentionAssignment.count({
         where: { businessId, status: 'SENT' },
@@ -862,8 +883,8 @@ describe('Plan comercial de punta a punta (integration, simulación)', () => {
         where: { businessId, status: 'PENDING' },
       }),
     ).toBe(0);
-    const before = mockProviderSend.mock.calls.length;
+    const before = sendsFor(businessId);
     await deliverAll(businessId, later(1));
-    expect(mockProviderSend).toHaveBeenCalledTimes(before);
+    expect(sendsFor(businessId)).toBe(before);
   });
 });
