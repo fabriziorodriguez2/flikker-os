@@ -11,7 +11,7 @@ import AddressSearch, { needsConfirmation } from "./address-search";
 import CommerceMap from "./commerce-map";
 import { commerceRequest, useAutosave } from "./setup-api";
 import type { StepProps } from "./setup-wizard";
-import { identityFieldProblem } from "./identity-rules";
+import { identityFieldProblem, COVER_MAX, LOGO_MAX, readImage } from "./identity-rules";
 
 type Identity = { locationSource?: "GEOCODE_EXACT" | "GEOCODE_APPROXIMATE" | "MANUAL_PIN" | "CONFIRMED" } & Pick<
   CommerceStoreFields,
@@ -58,26 +58,6 @@ const TIMEZONES = [
   "America/Asuncion",
   "America/Santiago",
 ];
-
-const LOGO_MAX = 1_500_000;
-const COVER_MAX = 2_500_000;
-
-function readImage(file: File, max: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      reject(new Error("Subí una imagen PNG, JPG o WebP."));
-      return;
-    }
-    if (file.size > max) {
-      reject(new Error(`La imagen pesa demasiado (máximo ${max / 1_000_000} MB).`));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("No pudimos leer la imagen."));
-    reader.readAsDataURL(file);
-  });
-}
 
 export default function StepIdentity({ view, registerFlush, onSaveState }: StepProps) {
   const prefill = view.prefill;

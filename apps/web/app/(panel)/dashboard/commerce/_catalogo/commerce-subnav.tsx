@@ -9,6 +9,7 @@ const TABS = [
   { href: "/dashboard/commerce/productos", label: "Productos" },
   { href: "/dashboard/commerce/categorias", label: "Categorías" },
   { href: "/dashboard/commerce/adicionales", label: "Adicionales" },
+  { href: "/dashboard/commerce/diseno", label: "Diseño" },
 ];
 
 /** Navegación interna de Commerce, con acceso a la vista previa de la tienda. */

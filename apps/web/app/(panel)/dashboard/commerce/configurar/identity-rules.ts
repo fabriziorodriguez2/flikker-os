@@ -32,3 +32,25 @@ export function identityFieldProblem(key: string, value: unknown): string | null
       return null;
   }
 }
+
+/** Límites de las imágenes de identidad (los mismos que valida la API). */
+export const LOGO_MAX = 1_500_000;
+export const COVER_MAX = 2_500_000;
+
+/** Archivo → data URI, con tipo y tamaño controlados (logo y portada de C1 y Diseño). */
+export function readImage(file: File, max: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      reject(new Error("Subí una imagen PNG, JPG o WebP."));
+      return;
+    }
+    if (file.size > max) {
+      reject(new Error(`La imagen pesa demasiado (máximo ${max / 1_000_000} MB).`));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("No pudimos leer la imagen."));
+    reader.readAsDataURL(file);
+  });
+}
