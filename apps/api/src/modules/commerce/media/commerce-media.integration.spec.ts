@@ -62,6 +62,27 @@ class FakeJwtGuard implements CanActivate {
 /** Disco local con fallas a pedido, para probar reintentos e idempotencia. */
 class FlakyStorage extends LocalObjectStorage {
   failPuts = 0;
+  /** Deja pasar esta cantidad de copias y después falla (publicación a medias). */
+  copiesBeforeFailure = Infinity;
+  failRemoves = 0;
+  copy(...a: Parameters<ObjectStorage['copy']>) {
+    if (this.copiesBeforeFailure <= 0) {
+      return Promise.reject(
+        new StorageError('Storage respondió 503', true, 503),
+      );
+    }
+    this.copiesBeforeFailure--;
+    return super.copy(...a);
+  }
+  remove(...a: Parameters<ObjectStorage['remove']>) {
+    if (this.failRemoves > 0) {
+      this.failRemoves--;
+      return Promise.reject(
+        new StorageError('Storage respondió 503', true, 503),
+      );
+    }
+    return super.remove(...a);
+  }
   /** Como Supabase: la URL firmada sigue sirviendo 2 h en el proveedor. */
   readonly signedUploadValiditySeconds: number | null = 2 * 60 * 60;
   put(...a: Parameters<ObjectStorage['put']>) {
@@ -698,6 +719,8 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
     ).toHaveLength(4);
     const purge = await media.cleanup(
       new Date(Date.now() + (limits.purgeGraceDays + 1) * 86_400_000),
+      100,
+      businesses,
     );
     expect(purge.purged).toBeGreaterThanOrEqual(2);
     expect(
@@ -781,6 +804,89 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
       .expect(409);
   });
 
+  it('publicación a medias: nunca deja archivos públicos sueltos ni fotos rotas', async () => {
+    const ctx = await store('partial');
+    const product = `prod-${ctx.biz}`;
+    products.set(product, ctx.biz);
+    publishable.add(product);
+    const photo = await upload(ctx, jpeg);
+    await http()
+      .post(`/commerce/media/${photo.id}/attach`)
+      .set(as(ctx.owner, ctx.biz))
+      .send({ ownerType: 'PRODUCT', ownerId: product })
+      .expect(200);
+    const publicDir = `commerce-public/media/${ctx.biz}/${ctx.storeId}/${photo.id}`;
+    const row = () =>
+      prisma.commerceMedia.findUniqueOrThrow({ where: { id: photo.id } });
+
+    // 1) Falla la tercera copia: se deshace lo copiado, nada queda público.
+    flaky.copiesBeforeFailure = 2;
+    await http()
+      .post(`/commerce/media/${photo.id}/publish`)
+      .set(as(ctx.owner, ctx.biz))
+      .expect(503);
+    expect(files(publicDir)).toEqual([]);
+    expect((await row()).publishedAt).toBeNull();
+    expect((await row()).publicSyncPendingAt).toBeNull();
+
+    // 2) Falla la copia Y el deshacer: la marca queda; la reconciliación
+    //    borra lo suelto y la foto nunca figuró como pública.
+    flaky.copiesBeforeFailure = 2;
+    flaky.failRemoves = 1;
+    await http()
+      .post(`/commerce/media/${photo.id}/publish`)
+      .set(as(ctx.owner, ctx.biz))
+      .expect(503);
+    expect(files(publicDir)).toHaveLength(2);
+    expect((await row()).publishedAt).toBeNull();
+    expect((await row()).publicSyncPendingAt).not.toBeNull();
+    flaky.copiesBeforeFailure = Infinity;
+    // Recién marcada: no se toca (podría ser una publicación en curso).
+    expect(
+      (await media.reconcilePublicFiles(new Date(), 100, ctx.biz)).fixed,
+    ).toBe(0);
+    const later = new Date(Date.now() + 2 * 60_000);
+    expect((await media.reconcilePublicFiles(later, 100, ctx.biz)).fixed).toBe(
+      1,
+    );
+    expect(files(publicDir)).toEqual([]);
+    expect((await row()).publicSyncPendingAt).toBeNull();
+
+    // 3) Ahora sí, completa.
+    await http()
+      .post(`/commerce/media/${photo.id}/publish`)
+      .set(as(ctx.owner, ctx.biz))
+      .expect(200);
+    expect(files(publicDir)).toHaveLength(4);
+
+    // 4) Despublicar con el proveedor caído: deja de figurar pública en el
+    //    acto; los archivos se borran en la reconciliación.
+    flaky.failRemoves = 1;
+    await http()
+      .post(`/commerce/media/${photo.id}/unpublish`)
+      .set(as(ctx.owner, ctx.biz))
+      .expect(200);
+    expect((await row()).publishedAt).toBeNull();
+    expect(files(publicDir)).toHaveLength(4);
+    await media.reconcilePublicFiles(later, 100, ctx.biz);
+    expect(files(publicDir)).toEqual([]);
+
+    // 5) El producto deja de poder ser público (pausado, categoría oculta…):
+    //    sus fotos salen del bucket público.
+    await http()
+      .post(`/commerce/media/${photo.id}/publish`)
+      .set(as(ctx.owner, ctx.biz))
+      .expect(200);
+    publishable.delete(product);
+    expect(await media.withdrawUnpublishable(ctx.biz)).toBe(1);
+    expect(files(publicDir)).toEqual([]);
+    expect((await row()).publishedAt).toBeNull();
+    // Idempotente, y nunca publica por su cuenta.
+    publishable.add(product);
+    expect(await media.withdrawUnpublishable(ctx.biz)).toBe(0);
+    expect((await row()).publishedAt).toBeNull();
+  });
+
   it('limpieza de huérfanos: subidas vencidas y fotos sin asociar (idempotente)', async () => {
     const ctx = await store('orphans');
     const res = await http()
@@ -795,7 +901,7 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
       .expect(200);
     const loose = await upload(ctx, jpeg);
     const future = new Date(Date.now() + 48 * 3_600_000);
-    const first = await media.cleanup(future);
+    const first = await media.cleanup(future, 100, businesses);
     expect(first.expired).toBeGreaterThanOrEqual(1);
     expect(first.orphaned).toBeGreaterThanOrEqual(1);
     expect(
@@ -811,7 +917,7 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
         })
       ).status,
     ).toBe('REJECTED');
-    const second = await media.cleanup(future);
+    const second = await media.cleanup(future, 100, businesses);
     expect(second).toMatchObject({ failed: 0 });
   });
 
@@ -831,7 +937,7 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
       where: { id },
       data: { uploadExpiresAt: new Date(Date.now() - 120_000) },
     });
-    const first = await media.cleanup(new Date());
+    const first = await media.cleanup(new Date(), 100, businesses);
     expect(first.expired).toBeGreaterThanOrEqual(1);
     // El archivo llega igual, con la URL del proveedor (2 h de validez real).
     const row = await prisma.commerceMedia.findUniqueOrThrow({ where: { id } });
@@ -863,7 +969,7 @@ describe('Flikker Commerce — fotos (C2.1, integration)', () => {
     expect(files(`commerce-private/media/${ctx.biz}`)).toEqual([]);
     expect(files(`commerce-public/media/${ctx.biz}`)).toEqual([]);
     // La limpieza siguiente lo borra (barrido tardío dentro de la ventana).
-    const second = await media.cleanup(new Date());
+    const second = await media.cleanup(new Date(), 100, businesses);
     expect(second.lateSwept).toBeGreaterThanOrEqual(1);
     expect(files(`commerce-private/quarantine/${ctx.biz}/${id}`)).toEqual([]);
   });

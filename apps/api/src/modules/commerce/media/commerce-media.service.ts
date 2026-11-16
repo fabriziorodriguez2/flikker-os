@@ -68,6 +68,12 @@ function orderedRenditions(
   });
 }
 
+function renditionPaths(media: { renditions: unknown }): string[] {
+  return Object.values((media.renditions ?? {}) as Renditions)
+    .filter((r): r is StoredRendition => Boolean(r))
+    .map((r) => r.path);
+}
+
 const LIVE = [
   CommerceMediaStatus.UPLOADING,
   CommerceMediaStatus.PROCESSING,
@@ -835,25 +841,42 @@ export class CommerceMediaService {
       );
     }
     if (media.publishedAt) return this.view(media);
-    for (const r of Object.values((media.renditions ?? {}) as Renditions)) {
-      if (!r) continue;
-      await this.storageCall(() =>
-        this.storage.copy(
-          this.storage.privateBucket,
-          r.path,
-          this.storage.publicBucket,
-          r.path,
-          {
-            contentType: 'image/webp',
-            cacheSeconds: this.limits.publicCacheSeconds,
-          },
-        ),
-      );
+    // Todo o nada: la marca queda ANTES de tocar el bucket público. Si algo
+    // falla a mitad, se deshace lo copiado; si tampoco se puede, la marca
+    // sigue y la reconciliación lo borra. `publishedAt` (lo que la tienda
+    // muestra) recién se escribe con todas las versiones copiadas.
+    await this.prisma.commerceMedia.update({
+      where: { id: media.id },
+      data: { publicSyncPendingAt: new Date() },
+    });
+    try {
+      for (const r of Object.values((media.renditions ?? {}) as Renditions)) {
+        if (!r) continue;
+        await this.storageCall(() =>
+          this.storage.copy(
+            this.storage.privateBucket,
+            r.path,
+            this.storage.publicBucket,
+            r.path,
+            {
+              contentType: 'image/webp',
+              cacheSeconds: this.limits.publicCacheSeconds,
+            },
+          ),
+        );
+      }
+    } catch (error) {
+      await this.clearPublicFiles(media).catch(() => {
+        this.logger.warn(
+          `Foto ${media.id}: publicación a medias; queda para la reconciliación.`,
+        );
+      });
+      throw error;
     }
     return this.view(
       await this.prisma.commerceMedia.update({
         where: { id: media.id },
-        data: { publishedAt: new Date() },
+        data: { publishedAt: new Date(), publicSyncPendingAt: null },
       }),
     );
   }
@@ -864,18 +887,141 @@ export class CommerceMediaService {
     return this.view(await this.unpublishFiles(media));
   }
 
+  /**
+   * Primero deja de figurar como pública (la tienda deja de usarla en el
+   * acto) y queda marcada; después se borra del bucket. Si el proveedor
+   * falla, la reconciliación termina el borrado.
+   */
   private async unpublishFiles(media: CommerceMedia) {
-    const paths = Object.values((media.renditions ?? {}) as Renditions)
-      .filter((r): r is StoredRendition => Boolean(r))
-      .map((r) => r.path);
-    // Si el proveedor falla, `publishedAt` queda y la limpieza lo reintenta.
-    await this.storageCall(() =>
-      this.storage.remove(this.storage.publicBucket, paths),
-    );
+    const updated = await this.prisma.commerceMedia.update({
+      where: { id: media.id },
+      data: { publishedAt: null, publicSyncPendingAt: new Date() },
+    });
+    try {
+      return await this.clearPublicFiles(updated);
+    } catch {
+      this.logger.warn(
+        `Foto ${media.id}: no se pudo borrar del bucket público; queda para la reconciliación.`,
+      );
+      return updated;
+    }
+  }
+
+  /** Borra todas las versiones del bucket público y limpia la marca. */
+  private async clearPublicFiles(media: CommerceMedia) {
+    const paths = renditionPaths(media);
+    if (paths.length > 0) {
+      await this.storageCall(() =>
+        this.storage.remove(this.storage.publicBucket, paths),
+      );
+    }
     return this.prisma.commerceMedia.update({
       where: { id: media.id },
-      data: { publishedAt: null },
+      data: { publicSyncPendingAt: null },
     });
+  }
+
+  /**
+   * Retira del bucket público toda foto que ya no puede ser pública (producto
+   * pausado o archivado, categoría oculta, tienda sin publicar). El catálogo
+   * la llama después de cada cambio que quita algo de la vista pública; la
+   * reconciliación periódica la repite para todos los negocios. Nunca
+   * publica nada por su cuenta: publicar es siempre explícito.
+   */
+  async withdrawUnpublishable(businessId?: string, batch = 500) {
+    const published = await this.prisma.commerceMedia.findMany({
+      where: {
+        ...(businessId ? { businessId } : {}),
+        publishedAt: { not: null },
+      },
+      take: batch,
+      orderBy: { publishedAt: 'asc' },
+    });
+    const verdicts = new Map<string, boolean>();
+    let withdrawn = 0;
+    for (const m of published) {
+      let allowed = false;
+      if (!m.archivedAt && m.ownerType && m.ownerId) {
+        const key = `${m.businessId}:${m.ownerType}:${m.ownerId}`;
+        if (!verdicts.has(key)) {
+          verdicts.set(
+            key,
+            await this.resolver(m.ownerType).canPublish(
+              this.prisma,
+              m.businessId,
+              m.ownerId,
+            ),
+          );
+        }
+        allowed = verdicts.get(key)!;
+      }
+      if (!allowed) {
+        await this.unpublishFiles(m);
+        withdrawn++;
+      }
+    }
+    return withdrawn;
+  }
+
+  /**
+   * Bucket público igual a la base (corre cada hora, después de la limpieza):
+   * primero termina lo que quedó a medias, después retira lo que dejó de
+   * poder ser público (producto pausado, categoría oculta, tienda sin
+   * publicar). Idempotente.
+   */
+  async syncPublicBucket(now = new Date(), batch = 100) {
+    const sync = await this.reconcilePublicFiles(now, batch);
+    let withdrawn = 0;
+    let failed = sync.failed;
+    try {
+      withdrawn = await this.withdrawUnpublishable(undefined, batch * 5);
+    } catch {
+      failed++;
+    }
+    if (failed > 0) {
+      this.logger.warn(
+        `Bucket público: ${failed} pendientes para la próxima corrida.`,
+      );
+    }
+    return { reconciled: sync.fixed, withdrawn, failed };
+  }
+
+  /**
+   * Termina lo que quedó a medias en el bucket público. Solo toca marcas con
+   * más de un minuto, para no pisar una publicación en curso.
+   */
+  async reconcilePublicFiles(
+    now = new Date(),
+    batch = 100,
+    businessId?: string,
+  ) {
+    const pending = await this.prisma.commerceMedia.findMany({
+      where: {
+        ...(businessId ? { businessId } : {}),
+        publicSyncPendingAt: { lt: new Date(now.getTime() - 60_000) },
+      },
+      take: batch,
+    });
+    let fixed = 0;
+    let failed = 0;
+    for (const m of pending) {
+      try {
+        if (m.publishedAt) {
+          // Estado viejo: figura pública con la marca puesta. Se retira; si
+          // corresponde, el dueño (o la publicación de la tienda) la vuelve a
+          // publicar de forma explícita.
+          await this.prisma.commerceMedia.update({
+            where: { id: m.id },
+            data: { publishedAt: null },
+          });
+        }
+        await this.clearPublicFiles(m);
+        fixed++;
+      } catch {
+        failed++;
+      }
+    }
+    return { fixed, failed };
   }
 
   // ── Limpieza (huérfanos y purga) ──────────────────────────────────────
@@ -884,7 +1030,9 @@ export class CommerceMediaService {
    * Idempotente y tolerante a fallos: lo que no se pudo borrar queda para
    * la próxima corrida. Corre cada hora (cola) y también se puede invocar.
    */
-  async cleanup(now = new Date(), batch = 100) {
+  async cleanup(now = new Date(), batch = 100, businessIds?: string[]) {
+    // Alcance opcional (tests en paralelo); en producción, todos los negocios.
+    const scope = businessIds ? { businessId: { in: businessIds } } : {};
     const result = {
       expired: 0,
       lateSwept: 0,
@@ -896,6 +1044,7 @@ export class CommerceMediaService {
 
     const expired = await this.prisma.commerceMedia.findMany({
       where: {
+        ...scope,
         status: CommerceMediaStatus.UPLOADING,
         uploadExpiresAt: { lt: new Date(now.getTime() - 60_000) },
       },
@@ -931,6 +1080,7 @@ export class CommerceMediaService {
       ) + 3600;
     const recentRejected = await this.prisma.commerceMedia.findMany({
       where: {
+        ...scope,
         status: CommerceMediaStatus.REJECTED,
         createdAt: { gte: new Date(now.getTime() - window * 1000) },
       },
@@ -951,6 +1101,7 @@ export class CommerceMediaService {
 
     const stuck = await this.prisma.commerceMedia.updateMany({
       where: {
+        ...scope,
         status: CommerceMediaStatus.PROCESSING,
         updatedAt: { lt: new Date(now.getTime() - STALE_PROCESSING_MS * 3) },
       },
@@ -960,6 +1111,7 @@ export class CommerceMediaService {
 
     const orphaned = await this.prisma.commerceMedia.updateMany({
       where: {
+        ...scope,
         status: CommerceMediaStatus.READY,
         ownerType: null,
         archivedAt: null,
@@ -975,6 +1127,7 @@ export class CommerceMediaService {
 
     const toPurge = await this.prisma.commerceMedia.findMany({
       where: {
+        ...scope,
         archivedAt: { not: null },
         purgeAfter: { lte: now },
         purgedAt: null,

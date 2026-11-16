@@ -1,5 +1,6 @@
 import { CommerceMediaOwnerType, CommerceStatus } from '@prisma/client';
 import type { PrismaService } from '../../../prisma/prisma.service';
+import { publicProductWhere } from '../catalog/catalog-rules';
 
 /**
  * A qué se puede asociar una foto. Cada tipo de dueño dice cómo se valida,
@@ -68,15 +69,19 @@ export function productMediaResolver(maxItems: number): MediaOwnerResolver {
       });
       if (!product) throw new MediaOwnerNotFoundError();
     },
+    // La misma regla que la tienda pública (`publicProductWhere`): un
+    // producto pausado o de una categoría oculta no se ve, y sus fotos
+    // tampoco pueden ser públicas.
     async canPublish(prisma, businessId, ownerId) {
       const product = await prisma.commerceProduct.findFirst({
-        where: { id: ownerId, businessId, archivedAt: null },
-        select: { status: true, store: { select: { status: true } } },
+        where: { id: ownerId, businessId },
+        select: { storeId: true, store: { select: { status: true } } },
       });
-      return (
-        product?.status === 'ACTIVE' &&
-        product.store.status === CommerceStatus.ACTIVE
-      );
+      if (product?.store.status !== CommerceStatus.ACTIVE) return false;
+      const visible = await prisma.commerceProduct.count({
+        where: { ...publicProductWhere(product.storeId), id: ownerId },
+      });
+      return visible === 1;
     },
   };
 }

@@ -17,7 +17,8 @@ const JOB = 'commerce-media-cleanup-hourly';
 
 /**
  * Limpieza periódica de fotos (subidas vencidas, procesos colgados, fotos
- * sin asociar y purga de borradas). Cada hora, con la misma infraestructura
+ * sin asociar y purga de borradas) y sincronización del bucket público con
+ * lo que la base dice que es público. Cada hora, con la misma infraestructura
  * BullMQ que el resto de los jobs. Sin Redis (desarrollo) no se programa:
  * `CommerceMediaService.cleanup()` se puede invocar a mano y es idempotente.
  */
@@ -52,8 +53,11 @@ export class MediaCleanupScheduler implements OnModuleInit, OnModuleDestroy {
       COMMERCE_MEDIA_CLEANUP_QUEUE,
       async () => {
         const result = await this.media.cleanup();
-        this.logger.log(`Limpieza de fotos: ${JSON.stringify(result)}`);
-        return result;
+        const sync = await this.media.syncPublicBucket();
+        this.logger.log(
+          `Limpieza de fotos: ${JSON.stringify(result)} · público: ${JSON.stringify(sync)}`,
+        );
+        return { ...result, publicBucket: sync };
       },
       { connection: createRedisConnection(), concurrency: 1 },
     );

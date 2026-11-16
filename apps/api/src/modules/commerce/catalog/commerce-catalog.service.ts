@@ -204,6 +204,7 @@ export class CommerceCatalogService {
         'CommerceCategory',
         id,
       );
+      if (!dto.visible) await this.withdrawPhotos(businessId);
     }
     return this.categoryView(
       await this.requireCategory(store.id, businessId, id),
@@ -248,6 +249,7 @@ export class CommerceCatalogService {
       'CommerceCategory',
       id,
     );
+    await this.withdrawPhotos(businessId);
     return this.categoryView(updated);
   }
 
@@ -674,6 +676,8 @@ export class CommerceCatalogService {
         to: status,
       },
     );
+    if (status !== CommerceProductStatus.ACTIVE)
+      await this.withdrawPhotos(businessId);
     return await this.viewOne(businessId, updated);
   }
 
@@ -733,6 +737,7 @@ export class CommerceCatalogService {
       'CommerceProduct',
       id,
     );
+    await this.withdrawPhotos(businessId);
     return await this.viewOne(businessId, updated);
   }
 
@@ -1319,6 +1324,20 @@ export class CommerceCatalogService {
         }
       }
       throw error;
+    }
+  }
+
+  /**
+   * Después de algo que quita productos o categorías de la vista pública:
+   * sus fotos salen del bucket público en el acto. Si el almacenamiento
+   * falla, la marca queda y la reconciliación horaria lo termina; el cambio
+   * del catálogo nunca se revierte por eso.
+   */
+  private async withdrawPhotos(businessId: string) {
+    try {
+      await this.media.withdrawUnpublishable(businessId);
+    } catch {
+      // La limpieza periódica lo reintenta (ver CommerceMediaService.cleanup).
     }
   }
 

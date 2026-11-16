@@ -14,7 +14,7 @@ import {
   ExperienceVersion,
   MembershipRole,
 } from '@prisma/client';
-import { mkdtempSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import sharp from 'sharp';
@@ -662,6 +662,62 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
       await pub(`/${ctx.subdomain}/products/torta`).expect(200)
     ).body;
     expect(pubDetail.product.images).toHaveLength(1);
+  });
+
+  it('fotos: pausar un producto u ocultar su categoría las retira del bucket público en el acto', async () => {
+    const ctx = await store('withdraw');
+    const cat = await category(ctx, { name: 'Tortas' });
+    const p = await product(ctx, { name: 'Budín', categoryId: cat.id });
+    const q = await product(ctx, { name: 'Scon' });
+    const a = await photo(ctx, p.id);
+    const b = await photo(ctx, q.id);
+    await publish(ctx);
+    for (const id of [a, b])
+      await http().post(`/commerce/media/${id}/publish`).set(ctx.h).expect(200);
+    const publicFiles = (mediaId: string) => {
+      const root = join(
+        dir,
+        'commerce-public/media',
+        ctx.biz,
+        ctx.storeId,
+        mediaId,
+      );
+      return existsSync(root) ? readdirSync(root) : [];
+    };
+    expect(publicFiles(a)).toHaveLength(4);
+    expect(publicFiles(b)).toHaveLength(4);
+    const published = (id: string) =>
+      prisma.commerceMedia
+        .findUniqueOrThrow({ where: { id } })
+        .then((m) => m.publishedAt !== null);
+
+    // Ocultar la categoría: el Budín deja de verse y su foto sale del público.
+    const c = await prisma.commerceCategory.findUniqueOrThrow({
+      where: { id: cat.id },
+    });
+    await http()
+      .patch(`${C}/categories/${cat.id}`)
+      .set(ctx.h)
+      .send({ version: c.version, visible: false })
+      .expect(200);
+    expect(publicFiles(a)).toEqual([]);
+    expect(await published(a)).toBe(false);
+    expect(publicFiles(b)).toHaveLength(4); // el otro no se toca
+
+    // Pausar el Scon: lo mismo.
+    await http()
+      .post(`${C}/products/${q.id}/status`)
+      .set(ctx.h)
+      .send({ status: 'INACTIVE' })
+      .expect(200);
+    expect(publicFiles(b)).toEqual([]);
+    expect(await published(b)).toBe(false);
+
+    // Y no se puede volver a publicar mientras no se vea en la tienda.
+    await http().post(`/commerce/media/${a}/publish`).set(ctx.h).expect(409);
+    await http().post(`/commerce/media/${b}/publish`).set(ctx.h).expect(409);
+    const home = (await pub(`/${ctx.subdomain}`).expect(200)).body;
+    expect(home.products).toEqual([]);
   });
 
   it('logo guardado como data URI: se sirve aparte, con caché por versión, solo si la tienda está publicada', async () => {

@@ -4468,6 +4468,10 @@ model CommerceMedia {
   storedBytes         Int                     @default(0) @map("stored_bytes")
   /// Copiada al bucket público (explícito y reversible).
   publishedAt         DateTime?               @map("published_at")
+  /// Hay una copia o un borrado en el bucket público sin confirmar (falló a
+  /// mitad o sigue en curso). La reconciliación deja el bucket igual a
+  /// `publishedAt` y limpia la marca.
+  publicSyncPendingAt DateTime?               @map("public_sync_pending_at")
   rejectionReason     String?                 @map("rejection_reason")
   processingAttempts  Int                     @default(0) @map("processing_attempts")
   alt                 String?
@@ -4485,6 +4489,8 @@ model CommerceMedia {
   @@index([ownerType, ownerId, archivedAt])
   @@index([status, uploadExpiresAt])
   @@index([purgeAfter])
+  @@index([publicSyncPendingAt])
+  @@index([businessId, publishedAt])
   @@map("commerce_media")
 }
 
