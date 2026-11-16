@@ -21,6 +21,7 @@ import { recordOrderEvent } from './order-events';
 import { closePayment, isFinal, PENDING_STATUSES } from './order-state';
 import { releaseReservations } from './order-stock';
 import { OrdersService, withdrawalDeadline } from './orders.service';
+import { trackingUrl } from '../notifications/order-notifications.sender';
 import {
   isTrackingTokenShape,
   sameToken,
@@ -695,6 +696,7 @@ export class OrderTrackingService {
   ) {
     const order = await this.prisma.commerceOrder.findFirst({
       where: { id: orderId, businessId },
+      include: { store: { select: { subdomain: true } } },
     });
     if (!order) throw new NotFoundException('Pedido no encontrado.');
     const version = order.trackingTokenVersion + 1;
@@ -722,6 +724,11 @@ export class OrderTrackingService {
     return {
       token,
       test: order.test,
+      // Prueba: la vista previa del dueño; real: la tienda del comercio.
+      url:
+        order.test || !order.store.subdomain
+          ? `/vista-previa-tienda/pedido/${token}`
+          : trackingUrl(order.store.subdomain, token),
       expiresAt: new Date(now.getTime() + 120 * 86_400_000).toISOString(),
     };
   }

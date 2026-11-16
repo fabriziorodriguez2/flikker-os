@@ -25,6 +25,21 @@ const nextConfig: NextConfig = {
   // lógica de sesión/OTP vive ahí. `permanent: false` (307) a propósito —
   // todavía puede cambiar de destino sin quedar cacheado para siempre en
   // el navegador.
+  // C3.4 — Seguimiento de pedidos y botón de arrepentimiento: privados (el
+  // enlace es la llave), sin caché, sin indexar y sin mandar la URL por Referer.
+  async headers() {
+    const privateHeaders = [
+      { key: "Cache-Control", value: "private, no-store" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+      { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+    ];
+    return [
+      { source: "/tienda/:subdomain/pedido/:token*", headers: privateHeaders },
+      { source: "/pedido/:token*", headers: privateHeaders },
+      { source: "/vista-previa-tienda/pedido/:token*", headers: privateHeaders },
+      { source: "/api/storefront/:subdomain/orders/:path*", headers: privateHeaders },
+    ];
+  },
   async redirects() {
     return [
       {

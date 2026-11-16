@@ -238,6 +238,52 @@ export interface StorefrontLinks {
   checkoutPlace: string;
   /** C3.3 — Vista previa: dónde ver el pedido de prueba en el panel. */
   ordersPanel: string | null;
+  /** C3.4 — Página de seguimiento: `{token}` se reemplaza. */
+  trackTemplate: string;
+  /** C3.4 — API del seguimiento (GET; `/cancel` y `/requests` cuelgan de acá). */
+  trackApiTemplate: string;
+  /** C3.4 — Botón de arrepentimiento (página y API). */
+  withdrawal: string;
+  withdrawalApi: string;
+  /** C3.4 — Recuperar el enlace (solo tienda pública). */
+  recoverApi: string | null;
+}
+
+export const trackHref = (links: StorefrontLinks, token: string) => links.trackTemplate.replace("{token}", encodeURIComponent(token));
+export const trackApi = (links: StorefrontLinks, token: string) => links.trackApiTemplate.replace("{token}", encodeURIComponent(token));
+
+/** C3.4 — Lo que ve el comprador en el seguimiento. Sin datos personales. */
+export interface TrackingView {
+  version: number;
+  updatedAt: string;
+  serverTime: string;
+  test: boolean;
+  number: number;
+  placedAt: string;
+  status: { title: string; detail: string };
+  state: "IN_PROGRESS" | "DONE" | "CLOSED";
+  fulfillment: FulfillmentMode;
+  steps: { key: string; label: string; state: "done" | "current" | "todo"; at: string | null }[];
+  estimatedReadyAt: string | null;
+  eta: { min: number | null; max: number | null } | null;
+  store: { name: string; phone: string | null; email: string | null; address: string | null; pickupInstructions: string | null };
+  delivery: { address: string; neighborhood: string | null } | null;
+  items: { name: string; variant: string | null; options: string[]; quantity: number; total: string }[];
+  totals: { subtotal: string; deliveryFee: string; total: string; currency: string };
+  payment: { status: string; title: string; detail: string; amount: string };
+  requests: { type: BuyerRequestType; status: string; receiptNumber: string; createdAt: string; storeResponse: string | null }[];
+  actions: { cancel: boolean; requestCancellation: boolean; requestReturn: boolean; reportDeliveryIssue: boolean; withdraw: boolean };
+  withdrawal: { summary: string | null; deadline: string | null; outOfTerm: boolean; buttonRequired: boolean };
+}
+
+export type BuyerRequestType = "CANCELLATION" | "RETURN" | "WITHDRAWAL" | "DELIVERY_ISSUE";
+
+export interface RequestReceipt {
+  type: BuyerRequestType;
+  receiptNumber: string;
+  status: string;
+  createdAt: string;
+  outOfTerm: boolean;
 }
 
 /** C3.3 — Respuesta de "Confirmar pedido". Sin datos personales. */
@@ -253,6 +299,8 @@ export interface PlacedOrder {
   placedAt: string;
   estimatedReadyAt: string | null;
   test: boolean;
+  /** C3.4 — Token del enlace privado de seguimiento. */
+  trackingToken: string;
 }
 
 export interface PlaceOrderResult {

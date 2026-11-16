@@ -32,6 +32,7 @@ import type {
   StorefrontLinks,
   StorefrontStore,
 } from "../contract";
+import { trackHref } from "../contract";
 import { etaLabel, formatMoney } from "../format";
 import { useCart } from "../cart/cart-context";
 import { priceChanges } from "../cart/cart-store";
@@ -279,6 +280,9 @@ export function OrderPlaced({ order, store, links }: { order: PlacedOrder; store
         <h1 ref={headingRef} tabIndex={-1} className="mt-4 sf-display text-[26px] font-semibold tracking-[-0.02em] focus:outline-none sm:text-[30px]">
           {order.test ? `Pedido de prueba #${order.number} creado` : `¡Listo! Tu pedido #${order.number} está confirmado`}
         </h1>
+        <p className="mx-auto mt-2 max-w-[44ch] text-[13.5px] text-[#6b645c]">
+          Guardá el enlace de seguimiento: es privado y no necesitás cuenta para usarlo.
+        </p>
         <p className="mx-auto mt-2 max-w-[44ch] text-[15px] text-[#5e574f]">
           {order.test
             ? "Ya está en Commerce → Pedidos, esperando que lo aceptes. No se cobró nada ni se le avisó a nadie."
@@ -303,8 +307,11 @@ export function OrderPlaced({ order, store, links }: { order: PlacedOrder; store
           </div>
         </dl>
         <div className="mt-7 flex flex-col items-center justify-center gap-2 sm:flex-row">
+          <Link href={trackHref(links, order.trackingToken)} className={primary}>
+            Seguir mi pedido
+          </Link>
           {order.test && links.ordersPanel ? (
-            <a href={`${links.ordersPanel}?pedido=${order.id}`} className={primary}>
+            <a href={`${links.ordersPanel}?pedido=${order.id}`} className={secondary}>
               Gestionarlo en Pedidos
             </a>
           ) : null}

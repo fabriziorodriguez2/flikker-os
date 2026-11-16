@@ -134,6 +134,12 @@ export default function StoreShell({
           <p>
             © {new Date().getFullYear()} {store.name}
           </p>
+          {cartOn ? (
+            // C3.4 — Botón de arrepentimiento: siempre visible donde se puede comprar.
+            <Link href={links.withdrawal} className="font-semibold text-[#3d3731] underline underline-offset-2 hover:text-[#1a1714]">
+              Botón de arrepentimiento
+            </Link>
+          ) : null}
           <PoweredByFlikker className="text-[12px] text-[#6b645c]" />
         </div>
       </footer>

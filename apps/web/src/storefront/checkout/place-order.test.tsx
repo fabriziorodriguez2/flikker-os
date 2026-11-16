@@ -90,6 +90,7 @@ const ORDER: PlacedOrder = {
   placedAt: "2026-11-16T15:00:00.000Z",
   estimatedReadyAt: "2026-11-16T15:20:00.000Z",
   test: true,
+  trackingToken: "T".repeat(43),
 };
 const noop = () => undefined;
 const button = (html: string) => html.match(/<button[^>]*aria-describedby[^>]*>[^<]*<\/button>/)?.[0] ?? "";
@@ -183,6 +184,8 @@ describe("C3.3 — confirmar el pedido", () => {
     expect(html).toMatch(/\$\s640/);
     expect(html).toContain("Efectivo al retirar");
     expect(html).toContain(`/dashboard/commerce/pedidos?pedido=${ORDER.id}`);
+    expect(html).toContain(`/vista-previa-tienda/pedido/${"T".repeat(43)}`);
+    expect(html).toContain("Seguir mi pedido");
     expect(html).not.toContain("Ana");
     expect(html).not.toContain("099");
   });

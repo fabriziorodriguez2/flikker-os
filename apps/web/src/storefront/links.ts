@@ -20,6 +20,11 @@ export function publicLinks(subdomain: string, onStoreHost: boolean): Storefront
     checkoutAddress: `/api/storefront/${subdomain}/checkout/address`,
     checkoutPlace: `/api/storefront/${subdomain}/checkout/place`,
     ordersPanel: null,
+    trackTemplate: `${base}/pedido/{token}`,
+    trackApiTemplate: `/api/storefront/${subdomain}/orders/{token}`,
+    withdrawal: `${base}/arrepentimiento`,
+    withdrawalApi: `/api/storefront/${subdomain}/withdrawal`,
+    recoverApi: `/api/storefront/${subdomain}/orders/recover`,
   };
 }
 
@@ -36,6 +41,11 @@ export function previewLinks(): StorefrontLinks {
     checkoutAddress: "/api/proxy/commerce/storefront/preview/checkout/address",
     checkoutPlace: "/api/proxy/commerce/storefront/preview/checkout/place",
     ordersPanel: "/dashboard/commerce/pedidos",
+    trackTemplate: "/vista-previa-tienda/pedido/{token}",
+    trackApiTemplate: "/api/proxy/commerce/storefront/preview/orders/{token}",
+    withdrawal: "/vista-previa-tienda/arrepentimiento",
+    withdrawalApi: "/api/proxy/commerce/storefront/preview/withdrawal",
+    recoverApi: null,
   };
 }
 
