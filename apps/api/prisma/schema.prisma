@@ -723,6 +723,7 @@ model Business {
   commerceVariants              CommerceProductVariant[]
   commerceModifierGroups        CommerceModifierGroup[]
   commerceThemeGrants           CommerceThemeGrant[]
+  commerceOrders                CommerceOrder[]
 }
 
 // ---------------------------------------------------------------------------
@@ -4369,6 +4370,16 @@ model CommerceStore {
   ordersPausedUntil  DateTime? @map("orders_paused_until")
   ordersPausedReason String?   @map("orders_paused_reason")
 
+  /// C3.3 — Próximo número público de pedido (se toma con UPDATE … RETURNING,
+  /// bloqueando la fila dentro de la transacción del pedido).
+  nextOrderNumber          Int     @default(1) @map("next_order_number")
+  /// D3 — Minutos que un pedido NO cobrado puede esperar respuesta antes de vencer.
+  acceptanceTimeoutMinutes Int     @default(20) @map("acceptance_timeout_minutes")
+  /// D3 — A partir de cuándo se alerta por un pedido sin atender.
+  attentionAlertMinutes    Int     @default(5) @map("attention_alert_minutes")
+  /// D1 — El dueño habilita explícitamente a los operadores a confirmar cobros.
+  operatorsCanConfirmCash  Boolean @default(false) @map("operators_can_confirm_cash")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -4379,6 +4390,7 @@ model CommerceStore {
   categories     CommerceCategory[]
   products       CommerceProduct[]
   modifierGroups CommerceModifierGroup[]
+  orders         CommerceOrder[]
 
   // C2.5 — Diseño de la tienda. Los colores, la portada, el título y la
   // descripción son los de la identidad (arriba): no se duplican acá.
@@ -4745,4 +4757,385 @@ model CommerceThemeGrant {
   @@unique([themeKey, businessId])
   @@index([businessId])
   @@map("commerce_theme_grants")
+}
+
+// ---------------------------------------------------------------------------
+// Flikker Commerce C3.3 — pedidos. Diseño: docs/commerce-c3-design.md §4–§5.
+//
+// - El pedido es un SNAPSHOT: nombres, precios, adicionales, zona y tarifa
+//   del momento de la compra. Nunca se recalcula desde el catálogo.
+// - Estado operativo y estado del pago son independientes (decisión D1).
+// - Toda transición es una escritura condicional por estado de origen y
+//   versión, con su evento y su mensaje de outbox en la misma transacción.
+// - Montos en Decimal(12,2), calculados siempre por el servidor.
+// ---------------------------------------------------------------------------
+
+enum CommerceOrderStatus {
+  /// Pago online iniciado, sin aprobar (solo con un proveedor online activo).
+  PENDING_PAYMENT
+  PENDING_ACCEPTANCE
+  ACCEPTED
+  PREPARING
+  /// Solo retiro.
+  READY_FOR_PICKUP
+  /// Solo delivery.
+  OUT_FOR_DELIVERY
+  /// Retiro: el comprador se lo llevó.
+  PICKED_UP
+  /// Delivery: se entregó en la dirección.
+  DELIVERED
+  /// Entregado o retirado Y cobrado. Final.
+  COMPLETED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+enum CommercePaymentStatus {
+  /// Sin cobrar todavía (efectivo: hasta que alguien autorizado lo confirme).
+  PENDING
+  /// El proveedor online lo está procesando.
+  PROCESSING
+  PAID
+  FAILED
+  /// Se cobró y el pedido se cerró sin entregarse: hay que devolver (manual en C3).
+  REFUND_PENDING
+  REFUNDED
+  /// El pedido se cerró sin que hubiera cobro: no hay nada que devolver.
+  VOIDED
+}
+
+enum CommerceFulfillment {
+  PICKUP
+  DELIVERY
+}
+
+enum CommercePaymentMethod {
+  CASH_ON_PICKUP
+  CASH_ON_DELIVERY
+  MERCADO_PAGO
+}
+
+enum CommerceOrderActor {
+  BUYER
+  STAFF
+  SYSTEM
+  PROVIDER
+}
+
+enum CommerceReservationStatus {
+  /// Descontada del stock, pedido sin aceptar.
+  ACTIVE
+  /// El pedido se aceptó: las unidades son del pedido.
+  CONSUMED
+  /// Devuelta al stock (una sola vez).
+  RELEASED
+}
+
+enum CommercePaymentProvider {
+  OFFLINE
+  SIMULATED
+  MERCADOPAGO
+}
+
+enum CommerceOrderRequestType {
+  CANCELLATION
+  RETURN
+  WITHDRAWAL
+}
+
+enum CommerceOrderRequestStatus {
+  OPEN
+  ACCEPTED
+  DECLINED
+  WITHDRAWN_BY_BUYER
+}
+
+enum CommerceOutboxStatus {
+  PENDING
+  DISPATCHED
+  FAILED
+}
+
+model CommerceOrder {
+  id         String  @id @default(uuid())
+  businessId String  @map("business_id")
+  storeId    String  @map("store_id")
+  /// Número público por tienda (#1, #2…). Legible, nunca sirve para buscar
+  /// un pedido desde afuera.
+  number     Int
+  /// Pedido de prueba hecho desde la vista previa privada (nunca de un cliente).
+  test       Boolean @default(false)
+
+  /// Clave de idempotencia con la que se creó (el control vive en
+  /// `commerce_idempotency_keys`; acá queda para trazabilidad).
+  idempotencyKey String @map("idempotency_key")
+  /// Huella de la cotización que el comprador aceptó.
+  quoteHash      String @map("quote_hash")
+
+  status        CommerceOrderStatus
+  paymentStatus CommercePaymentStatus @map("payment_status")
+  paymentMethod CommercePaymentMethod @map("payment_method")
+  fulfillment   CommerceFulfillment
+
+  /// Solo con identidad verificada de Mi Flikker (D4). Invitado = null.
+  customerId       String? @map("customer_id")
+  flikkerAccountId String? @map("flikker_account_id")
+
+  // Datos personales para gestionar el pedido (§9). Nunca van a logs.
+  buyerName       String  @map("buyer_name")
+  buyerPhoneE164  String  @map("buyer_phone_e164")
+  buyerEmail      String? @map("buyer_email")
+  /// Snapshot: texto, apartamento, indicaciones, lat/lng confirmados, barrio
+  /// oficial (id, nombre) y zona (id, nombre, costo y demora de ese momento).
+  deliveryAddress Json?   @map("delivery_address")
+  buyerNotes      String? @map("buyer_notes")
+
+  currency       String
+  subtotal       Decimal @db.Decimal(12, 2)
+  deliveryFee    Decimal @map("delivery_fee") @db.Decimal(12, 2)
+  discountTotal  Decimal @default(0) @map("discount_total") @db.Decimal(12, 2)
+  total          Decimal @db.Decimal(12, 2)
+  /// Versión del formato del snapshot.
+  pricingVersion Int     @default(1) @map("pricing_version")
+  /// Nombre, razón social, teléfono, email y dirección de retiro del momento.
+  storeSnapshot  Json    @map("store_snapshot")
+
+  /// Versión de las condiciones comerciales mostradas al confirmar.
+  termsVersion   String  @map("terms_version")
+  /// Derecho de arrepentimiento informado (régimen, plazo, fuente).
+  withdrawal     Json
+  /// Consentimiento promocional, separado del pedido: { whatsapp, email }.
+  promoConsent   Json?   @map("promo_consent")
+  consentVersion String? @map("consent_version")
+
+  placedAt         DateTime  @default(now()) @map("placed_at")
+  acceptedAt       DateTime? @map("accepted_at")
+  preparingAt      DateTime? @map("preparing_at")
+  readyAt          DateTime? @map("ready_at")
+  outForDeliveryAt DateTime? @map("out_for_delivery_at")
+  fulfilledAt      DateTime? @map("fulfilled_at")
+  completedAt      DateTime? @map("completed_at")
+  rejectedAt       DateTime? @map("rejected_at")
+  cancelledAt      DateTime? @map("cancelled_at")
+  expiredAt        DateTime? @map("expired_at")
+  /// Vencimiento del estado pendiente actual (pago o aceptación).
+  expiresAt        DateTime? @map("expires_at")
+  estimatedReadyAt DateTime? @map("estimated_ready_at")
+
+  paidAt               DateTime? @map("paid_at")
+  /// Quién confirmó el cobro en efectivo (null si fue un proveedor online).
+  paymentConfirmedById String?   @map("payment_confirmed_by_id")
+  refundedAt           DateTime? @map("refunded_at")
+  refundedById         String?   @map("refunded_by_id")
+
+  /// Código de una lista cerrada (ver order-state.ts).
+  closeReason    String?             @map("close_reason")
+  closeNote      String?             @map("close_note")
+  closedBy       CommerceOrderActor? @map("closed_by")
+  /// Problema a resolver: REFUND_REQUIRED, PAID_AFTER_CLOSE, AMOUNT_MISMATCH,
+  /// PAID_UNANSWERED, DUPLICATE_PAYMENT…
+  needsAttention String?             @map("needs_attention")
+
+  /// Reservado para pedidos programados (D2). En C3 siempre null.
+  requestedFor      DateTime? @map("requested_for")
+  /// Hash del token del enlace de seguimiento (C3.4). Nunca en claro.
+  trackingTokenHash String?   @unique @map("tracking_token_hash")
+  piiAnonymizedAt   DateTime? @map("pii_anonymized_at")
+
+  /// Bloqueo optimista de las transiciones.
+  version   Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  business     Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  store        CommerceStore              @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  items        CommerceOrderItem[]
+  events       CommerceOrderEvent[]
+  reservations CommerceStockReservation[]
+  payments     CommercePayment[]
+  requests     CommerceOrderRequest[]
+  outbox       CommerceOrderOutbox[]
+
+  @@unique([storeId, number])
+  @@unique([storeId, idempotencyKey])
+  @@index([businessId, status, placedAt])
+  @@index([storeId, status, expiresAt])
+  @@index([storeId, buyerPhoneE164, status])
+  @@map("commerce_orders")
+}
+
+/// Línea del pedido: copia exacta del `LineSnapshot` de `quoteSelection()`.
+model CommerceOrderItem {
+  id           String  @id @default(uuid())
+  orderId      String  @map("order_id")
+  businessId   String  @map("business_id")
+  position     Int
+  /// Solo referencia (foto y stock); el pedido no depende de que exista.
+  productId    String? @map("product_id")
+  variantId    String? @map("variant_id")
+  productName  String  @map("product_name")
+  variantName  String? @map("variant_name")
+  sku          String?
+  /// [{ groupId, groupName, optionId, name, priceDelta }] con los nombres del momento.
+  options      Json
+  basePrice    Decimal @map("base_price") @db.Decimal(12, 2)
+  optionsTotal Decimal @map("options_total") @db.Decimal(12, 2)
+  unitPrice    Decimal @map("unit_price") @db.Decimal(12, 2)
+  quantity     Int
+  lineTotal    Decimal @map("line_total") @db.Decimal(12, 2)
+  snapshot     Json
+
+  order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, position])
+  @@index([businessId])
+  @@map("commerce_order_items")
+}
+
+/// Historial del pedido, de solo agregar. Fuente del timeline del panel.
+model CommerceOrderEvent {
+  id          String                 @id @default(uuid())
+  orderId     String                 @map("order_id")
+  businessId  String                 @map("business_id")
+  /// order_created, order_accepted, payment_confirmed, refund_required…
+  type        String
+  fromStatus  CommerceOrderStatus?   @map("from_status")
+  toStatus    CommerceOrderStatus?   @map("to_status")
+  paymentFrom CommercePaymentStatus? @map("payment_from")
+  paymentTo   CommercePaymentStatus? @map("payment_to")
+  actorType   CommerceOrderActor     @map("actor_type")
+  actorUserId String?                @map("actor_user_id")
+  reason      String?
+  /// Sin datos personales.
+  metadata    Json?
+  createdAt   DateTime               @default(now()) @map("created_at")
+
+  order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@index([businessId, type, createdAt])
+  @@map("commerce_order_events")
+}
+
+/// Outbox de eventos de dominio: se escribe en la MISMA transacción que el
+/// cambio de estado. C3.4 (notificaciones) y la fidelización lo consumen.
+/// `dedupe_key` única: un reintento nunca produce un segundo evento.
+model CommerceOrderOutbox {
+  id           String               @id @default(uuid())
+  businessId   String               @map("business_id")
+  orderId      String               @map("order_id")
+  type         String
+  dedupeKey    String               @unique @map("dedupe_key")
+  /// Sin datos personales: ids, montos, estados.
+  payload      Json
+  status       CommerceOutboxStatus @default(PENDING)
+  attempts     Int                  @default(0)
+  availableAt  DateTime             @default(now()) @map("available_at")
+  dispatchedAt DateTime?            @map("dispatched_at")
+  lastError    String?              @map("last_error")
+  createdAt    DateTime             @default(now()) @map("created_at")
+
+  order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status, availableAt])
+  @@index([orderId])
+  @@map("commerce_order_outbox")
+}
+
+/// Unidades descontadas del stock por un pedido, con ciclo de vida explícito.
+model CommerceStockReservation {
+  id            String                    @id @default(uuid())
+  businessId    String                    @map("business_id")
+  storeId       String                    @map("store_id")
+  orderId       String                    @map("order_id")
+  productId     String                    @map("product_id")
+  /// Null = stock del producto (sin variantes).
+  variantId     String?                   @map("variant_id")
+  quantity      Int
+  status        CommerceReservationStatus @default(ACTIVE)
+  expiresAt     DateTime?                 @map("expires_at")
+  consumedAt    DateTime?                 @map("consumed_at")
+  releasedAt    DateTime?                 @map("released_at")
+  releaseReason String?                   @map("release_reason")
+  createdAt     DateTime                  @default(now()) @map("created_at")
+  updatedAt     DateTime                  @updatedAt @map("updated_at")
+
+  order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status, expiresAt])
+  @@index([businessId])
+  @@map("commerce_stock_reservations")
+}
+
+/// Intento de pago. Puede haber más de uno por pedido. El efectivo confirmado
+/// queda como OFFLINE, con quién lo confirmó.
+model CommercePayment {
+  id                String                  @id @default(uuid())
+  businessId        String                  @map("business_id")
+  orderId           String                  @map("order_id")
+  provider          CommercePaymentProvider
+  providerPaymentId String?                 @map("provider_payment_id")
+  status            CommercePaymentStatus
+  amount            Decimal                 @db.Decimal(12, 2)
+  currency          String
+  rawStatus         String?                 @map("raw_status")
+  confirmedById     String?                 @map("confirmed_by_id")
+  createdAt         DateTime                @default(now()) @map("created_at")
+  updatedAt         DateTime                @updatedAt @map("updated_at")
+
+  order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerPaymentId])
+  @@index([orderId])
+  @@index([businessId])
+  @@map("commerce_payments")
+}
+
+/// Idempotencia persistida, por negocio y operación. Se reclama al empezar la
+/// transacción: dos pedidos con la misma clave se serializan en el índice
+/// único y el segundo devuelve el resultado del primero.
+model CommerceIdempotencyKey {
+  id          String   @id @default(uuid())
+  businessId  String   @map("business_id")
+  /// Operación: ORDER_PLACE.
+  scope       String
+  key         String
+  /// Huella del contenido. Misma clave con otro contenido = conflicto.
+  requestHash String   @map("request_hash")
+  orderId     String?  @map("order_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([businessId, scope, key])
+  @@index([createdAt])
+  @@map("commerce_idempotency_keys")
+}
+
+/// Pedido del comprador después de la aceptación (D6): cancelación,
+/// devolución o derecho de arrepentimiento. Nunca se rechaza solo.
+model CommerceOrderRequest {
+  id            String                     @id @default(uuid())
+  orderId       String                     @map("order_id")
+  businessId    String                     @map("business_id")
+  type          CommerceOrderRequestType
+  status        CommerceOrderRequestStatus @default(OPEN)
+  /// Número del comprobante que se le muestra al comprador.
+  receiptNumber String                     @unique @map("receipt_number")
+  buyerMessage  String?                    @map("buyer_message")
+  /// El sistema solo informa (p. ej. fuera de plazo); nunca bloquea.
+  outOfTerm     Boolean                    @default(false) @map("out_of_term")
+  storeResponse String?                    @map("store_response")
+  /// Si se rechaza: motivo de una lista cerrada.
+  legalBasis    String?                    @map("legal_basis")
+  decidedById   String?                    @map("decided_by_id")
+  decidedAt     DateTime?                  @map("decided_at")
+  createdAt     DateTime                   @default(now()) @map("created_at")
+  updatedAt     DateTime                   @updatedAt @map("updated_at")
+
+  order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([businessId, status])
+  @@map("commerce_order_requests")
 }
