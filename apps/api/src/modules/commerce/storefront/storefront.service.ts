@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -28,11 +29,29 @@ import {
   type Selection,
 } from '../catalog/pricing';
 import { commerceStoreDomain } from '../commerce.service';
+import {
+  CART_MAX_UNITS,
+  quoteCart,
+  type CartLineInput,
+  type CartLineQuote,
+  type CartProduct,
+  type CartQuote,
+} from './cart-quote';
+import type { StorefrontImage } from '../media/commerce-media.service';
+
+/** Cotización del carrito con la foto principal de cada línea. */
+export interface StorefrontCartQuote extends Omit<CartQuote, 'lines'> {
+  /** Vista previa del dueño: carrito de demostración, nunca crea pedidos. */
+  demo: boolean;
+  lines: (CartLineQuote & { image: StorefrontImage | null })[];
+}
 import { isModuleEnabled, isPublished } from '../commerce-status';
 import { normalizeSubdomain, subdomainProblem } from '../subdomain';
 import {
   clip,
   contentVersion,
+  orderingFor,
+  type StorefrontOrdering,
   decodeImageDataUri,
   publicGroups,
   publicQuote,
@@ -274,7 +293,7 @@ export class StorefrontService {
       products: cards,
       featured,
       preview: mode === 'preview' ? await this.previewInfo(store) : null,
-      ordering: { enabled: false },
+      ordering: orderingFor(store.id, mode),
     };
   }
 
@@ -354,7 +373,7 @@ export class StorefrontService {
     product: StorefrontProductDetail;
     category: { slug: string; name: string } | null;
     preview: StorefrontData['preview'];
-    ordering: { enabled: false };
+    ordering: StorefrontOrdering;
   }> {
     const p = await this.loadProduct(store, slug);
     const [images, category, zones] = await Promise.all([
@@ -409,7 +428,7 @@ export class StorefrontService {
       design: await this.design(store),
       category,
       preview: mode === 'preview' ? await this.previewInfo(store) : null,
-      ordering: { enabled: false },
+      ordering: orderingFor(store.id, mode),
       product: {
         id: p.id,
         slug: p.slug,
@@ -473,6 +492,91 @@ export class StorefrontService {
       result,
       p.hasVariants ? (p.variantAxes[0]?.name ?? null) : null,
     );
+  }
+
+  // ── Carrito (C3.1): solo cotiza; nunca reserva ni crea pedidos ──
+
+  async publicCartQuote(
+    subdomain: string,
+    lines: CartLineInput[],
+  ): Promise<StorefrontCartQuote> {
+    return this.cartQuote(await this.resolvePublic(subdomain), lines, 'public');
+  }
+
+  async previewCartQuote(
+    businessId: string,
+    lines: CartLineInput[],
+  ): Promise<StorefrontCartQuote> {
+    return this.cartQuote(
+      await this.resolvePreview(businessId),
+      lines,
+      'preview',
+    );
+  }
+
+  private async cartQuote(
+    store: StoreWithBusiness,
+    lines: CartLineInput[],
+    mode: StorefrontMode,
+  ): Promise<StorefrontCartQuote> {
+    const units = lines.reduce((n, l) => n + l.quantity, 0);
+    if (units > CART_MAX_UNITS) {
+      throw new BadRequestException(
+        `El carrito admite hasta ${CART_MAX_UNITS} unidades.`,
+      );
+    }
+    const ids = [...new Set(lines.map((l) => l.productId))];
+    // Solo productos que el público puede ver EN ESTA tienda: uno de otra
+    // tienda, archivado, pausado o de una categoría oculta queda "REMOVED".
+    const rows = ids.length
+      ? await this.prisma.commerceProduct.findMany({
+          where: { ...publicProductWhere(store.id), id: { in: ids } },
+          include: {
+            variants: true,
+            modifierGroups: {
+              orderBy: { position: 'asc' },
+              include: {
+                group: {
+                  include: {
+                    options: {
+                      where: { archivedAt: null },
+                      orderBy: { position: 'asc' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        })
+      : [];
+    const products = new Map<string, CartProduct>(
+      rows.map((p) => [
+        p.id,
+        {
+          ...p,
+          variants: p.variants,
+          groups: p.modifierGroups.map((a) => a.group),
+        },
+      ]),
+    );
+    const currency =
+      store.currency ?? store.business.currency ?? rows[0]?.currency ?? 'UYU';
+    const quote = quoteCart(lines, products, currency);
+    const images = await this.media.storefrontImages(
+      store.businessId,
+      CommerceMediaOwnerType.PRODUCT,
+      rows.map((p) => p.id),
+      mode,
+      { firstOnly: true },
+    );
+    return {
+      ...quote,
+      demo: mode === 'preview',
+      lines: quote.lines.map((l) => ({
+        ...l,
+        image: l.slug ? (images.get(l.productId)?.[0] ?? null) : null,
+      })),
+    };
   }
 
   // ── Logo y portada guardados en la base (C1) ──

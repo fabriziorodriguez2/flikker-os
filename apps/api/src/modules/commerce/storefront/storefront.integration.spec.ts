@@ -326,7 +326,12 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
     expect(res.body.categories.map((c: Body) => c.name)).toEqual(['Cafés']);
     expect(res.body.mode).toBe('public');
     expect(res.body.preview).toBeNull();
-    expect(res.body.ordering).toEqual({ enabled: false });
+    // C3.1: la tienda pública todavía no tiene carrito.
+    expect(res.body.ordering).toEqual({
+      enabled: false,
+      cart: 'off',
+      cartScope: `public:${a.storeId}`,
+    });
     expect(res.body.store).toMatchObject({
       name: 'Tienda cat-a',
       colors: { primary: '#1f6f5c' },
@@ -570,6 +575,208 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
       .expect(400);
   });
 
+  // ── Carrito (C3.1) ──────────────────────────────────────────────────
+
+  it('carrito: cotiza todo en el backend, por tienda, sin escribir nada ni aceptar precios del navegador', async () => {
+    const ctx = await store('cart');
+    const cat = await category(ctx, { name: 'Cafés' });
+    const p = await product(ctx, {
+      name: 'Latte',
+      price: '150',
+      categoryId: cat.id,
+    });
+    await http()
+      .post(`${C}/products/${p.id}/variants/enable`)
+      .set(ctx.h)
+      .send({
+        version: p.version,
+        axisName: 'Tamaño',
+        variants: [
+          { name: 'Chico', price: '140', sku: 'LT-CH' },
+          { name: 'Grande', price: '180.50', sku: 'LT-GR' },
+        ],
+      })
+      .expect(200);
+    const milk = await group(ctx, {
+      name: 'Leche',
+      multiple: false,
+      minSelect: 1,
+      maxSelect: 1,
+      options: [
+        { name: 'Entera', priceDelta: '0' },
+        { name: 'Almendra', priceDelta: '40.20' },
+      ],
+    });
+    await attachGroups(ctx, p.id, [milk.id]);
+    const tostado = await product(ctx, { name: 'Tostado', price: '210.10' });
+    const taza = await product(ctx, {
+      name: 'Taza',
+      price: '690',
+      trackStock: true,
+      stockQuantity: 2,
+    });
+    const detail = (
+      await http().get(`${P}/products/latte`).set(ctx.h).expect(200)
+    ).body.product;
+    const grande = detail.variants.find((v: Body) => v.name === 'Grande').id;
+    const almendra = detail.modifierGroups[0].options.find(
+      (o: Body) => o.name === 'Almendra',
+    ).id;
+    const before = await prisma.commerceProduct.findUniqueOrThrow({
+      where: { id: taza.id },
+    });
+
+    const cart = (lines: Body[]) =>
+      http().post(`${P}/cart/quote`).set(ctx.h).send({ lines });
+
+    // Vista previa (tienda sin publicar): carrito de demostración.
+    const res = await cart([
+      {
+        key: 'a',
+        productId: p.id,
+        variantId: grande,
+        optionIds: [almendra],
+        quantity: 2,
+      },
+      { key: 'b', productId: tostado.id, quantity: 1 },
+      { key: 'c', productId: taza.id, quantity: 2 },
+    ]).expect(200);
+    expect(res.headers['cache-control']).toContain('no-store');
+    expect(res.body).toMatchObject({
+      demo: true,
+      currency: 'UYU',
+      valid: true,
+      itemCount: 5,
+      // (180.50 + 40.20) × 2 + 210.10 + 690 × 2
+      subtotal: '2031.50',
+    });
+    expect(res.body.lines[0]).toMatchObject({
+      key: 'a',
+      status: 'OK',
+      name: 'Latte',
+      variantName: 'Grande',
+      options: [{ groupName: 'Leche', name: 'Almendra', priceDelta: '40.20' }],
+      unitPrice: '220.70',
+      total: '441.40',
+    });
+    expect(JSON.stringify(res.body)).not.toContain('LT-');
+
+    // Más que el stock (sumando líneas) → no disponible, sin decir cuántas quedan.
+    const over = (
+      await cart([
+        { key: 'x', productId: taza.id, quantity: 2 },
+        { key: 'y', productId: taza.id, quantity: 1 },
+      ]).expect(200)
+    ).body;
+    expect(over.lines.map((l: Body) => l.status)).toEqual([
+      'UNAVAILABLE',
+      'UNAVAILABLE',
+    ]);
+    expect(over.valid).toBe(false);
+
+    // Precio cambiado en el panel: el carrito lo ve al instante.
+    const t = await prisma.commerceProduct.findUniqueOrThrow({
+      where: { id: tostado.id },
+    });
+    await http()
+      .patch(`${C}/products/${tostado.id}`)
+      .set(ctx.h)
+      .send({ version: t.version, price: '250' })
+      .expect(200);
+    const changed = (
+      await cart([{ productId: tostado.id, quantity: 1 }]).expect(200)
+    ).body;
+    expect(changed.lines[0].unitPrice).toBe('250.00');
+
+    // Pausado o de categoría oculta → REMOVED (no se vende más).
+    await pause(tostado);
+    const c = await prisma.commerceCategory.findUniqueOrThrow({
+      where: { id: cat.id },
+    });
+    await http()
+      .patch(`${C}/categories/${cat.id}`)
+      .set(ctx.h)
+      .send({ version: c.version, visible: false })
+      .expect(200);
+    const gone = (
+      await cart([
+        { productId: tostado.id, quantity: 1 },
+        {
+          productId: p.id,
+          variantId: grande,
+          optionIds: [almendra],
+          quantity: 1,
+        },
+      ]).expect(200)
+    ).body;
+    expect(gone.lines.map((l: Body) => l.status)).toEqual([
+      'REMOVED',
+      'REMOVED',
+    ]);
+    expect(gone.subtotal).toBe('0.00');
+
+    // Otra tienda: sus productos no existen acá (REMOVED), nunca se mezclan.
+    const other = await store('cart-b');
+    const foreign = await product(other, { name: 'Ajeno', price: '1' });
+    const mixed = (
+      await cart([{ productId: foreign.id, quantity: 1 }]).expect(200)
+    ).body;
+    expect(mixed.lines[0]).toMatchObject({ status: 'REMOVED', name: null });
+
+    // El navegador no puede mandar precios ni nada fuera de lo elegido.
+    await cart([{ productId: taza.id, quantity: 1, unitPrice: '0.01' }]).expect(
+      400,
+    );
+    await http()
+      .post(`${P}/cart/quote`)
+      .set(ctx.h)
+      .send({ lines: [], total: '1' })
+      .expect(400);
+    // Límites: cantidad por línea, líneas y unidades totales.
+    await cart([{ productId: taza.id, quantity: 100 }]).expect(400);
+    await cart([{ productId: taza.id, quantity: 0 }]).expect(400);
+    await cart(
+      Array.from({ length: 31 }, () => ({ productId: taza.id, quantity: 1 })),
+    ).expect(400);
+    await cart(
+      Array.from({ length: 3 }, () => ({ productId: taza.id, quantity: 99 })),
+    ).expect(400);
+
+    // Cotizar no escribió nada: stock y versión intactos; no existen tablas de pedidos.
+    const after = await prisma.commerceProduct.findUniqueOrThrow({
+      where: { id: taza.id },
+    });
+    expect(after.stockQuantity).toBe(before.stockQuantity);
+    expect(after.version).toBe(before.version);
+    const tables = await prisma.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*)::bigint AS n FROM information_schema.tables
+      WHERE table_schema = 'public' AND (table_name LIKE 'commerce_order%' OR table_name LIKE 'commerce_payment%')`;
+    expect(Number(tables[0].n)).toBe(0);
+
+    // Tienda pública: sin publicar = 404 igual que inexistente; publicada,
+    // cotiza igual (solo lectura) y sin la marca de demostración.
+    await http()
+      .post(`/public/stores/${ctx.subdomain}/cart/quote`)
+      .send({ lines: [{ productId: taza.id, quantity: 1 }] })
+      .expect(404);
+    await publish(ctx);
+    const pubQuote = (
+      await http()
+        .post(`/public/stores/${ctx.subdomain}/cart/quote`)
+        .send({ lines: [{ productId: taza.id, quantity: 1 }] })
+        .expect(200)
+    ).body;
+    expect(pubQuote).toMatchObject({
+      demo: false,
+      subtotal: '690.00',
+      valid: true,
+    });
+    expect(JSON.stringify(pubQuote)).not.toContain('/signed/');
+    // Sin sesión no hay vista previa.
+    const anon = await http().post(`${P}/cart/quote`).send({ lines: [] });
+    expect([401, 403]).toContain(anon.status);
+  });
+
   // ── Vista previa ────────────────────────────────────────────────────
 
   it('la vista previa es privada: solo dueño o admin del negocio activo, sin publicar nada', async () => {
@@ -605,7 +812,12 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
       hiddenProducts: { draft: 1, inactive: 1 },
       publicHost: `${ctx.subdomain}.flikker.uy`,
     });
-    expect(res.body.ordering).toEqual({ enabled: false });
+    // C3.1: carrito de demostración, solo en la vista previa.
+    expect(res.body.ordering).toEqual({
+      enabled: false,
+      cart: 'demo',
+      cartScope: `preview:${ctx.storeId}`,
+    });
     // La vista previa no cambia el estado de la tienda.
     const row = await prisma.commerceStore.findUniqueOrThrow({
       where: { id: ctx.storeId },
@@ -754,7 +966,15 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
     const ctx = await store('nobuy');
     await publish(ctx);
     await product(ctx, { name: 'Alfajor' });
-    for (const path of ['orders', 'cart', 'checkout']) {
+    for (const path of [
+      'orders',
+      'cart',
+      'checkout',
+      'cart/checkout',
+      'checkout/place',
+      'orders/place',
+      'payments',
+    ]) {
       await http()
         .post(`/public/stores/${ctx.subdomain}/${path}`)
         .send({})

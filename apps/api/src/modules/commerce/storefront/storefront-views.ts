@@ -159,7 +159,36 @@ export interface StorefrontData {
   /** Solo en la vista previa: lo que el público NO va a ver. */
   preview: StorefrontPreviewInfo | null;
   /** Ninguna compra es posible todavía (C3). */
-  ordering: { enabled: false };
+  ordering: StorefrontOrdering;
+}
+
+/**
+ * C3.1 — Qué puede hacer quien mira la tienda.
+ *  - `enabled`: comprar de verdad. Siempre false hasta C3.3 + publicación.
+ *  - `cart`: "demo" = carrito de prueba (solo en la vista previa del dueño;
+ *    no crea pedidos ni cobra); "off" = sin carrito (tienda pública en C3.1).
+ *  - `cartScope`: clave del carrito en el navegador. Una por tienda y por
+ *    modo: la vista previa y la tienda pública nunca comparten carrito, y dos
+ *    tiendas tampoco (aunque cambien de subdominio).
+ */
+export interface StorefrontOrdering {
+  enabled: false;
+  cart: 'demo' | 'off';
+  cartScope: string;
+}
+
+/** La tienda pública todavía no tiene carrito (C3.1 lo prueba en la vista previa). */
+export const PUBLIC_CART_ENABLED = false;
+
+export function orderingFor(
+  storeId: string,
+  mode: StorefrontMode,
+): StorefrontOrdering {
+  return {
+    enabled: false,
+    cart: mode === 'preview' || PUBLIC_CART_ENABLED ? 'demo' : 'off',
+    cartScope: `${mode}:${storeId}`,
+  };
 }
 
 export interface StorefrontPreviewInfo {

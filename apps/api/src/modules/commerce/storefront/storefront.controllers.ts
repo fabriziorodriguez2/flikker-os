@@ -22,6 +22,7 @@ import { TenantGuard } from '../../../common/guards/tenant.guard';
 import type { AuthenticatedRequest } from '../../../common/types/request.types';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
 import { QuoteDto } from '../catalog/catalog.dto';
+import { CartQuoteDto } from './cart.dto';
 import { StorefrontService } from './storefront.service';
 import { StorefrontThrottlerGuard } from './storefront-throttler.guard';
 
@@ -65,6 +66,18 @@ export class PublicStorefrontController {
     @Body() dto: QuoteDto,
   ) {
     return this.storefront.publicQuote(subdomain, slug, dto);
+  }
+
+  /**
+   * C3.1 — Cotiza el carrito entero (vive en el navegador). Solo lectura: no
+   * reserva stock, no crea pedidos y no lee precios del navegador.
+   */
+  @Post(':subdomain/cart/quote')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  cartQuote(@Param('subdomain') subdomain: string, @Body() dto: CartQuoteDto) {
+    return this.storefront.publicCartQuote(subdomain, dto.lines);
   }
 
   @Get(':subdomain/brand/:kind')
@@ -126,5 +139,13 @@ export class StorefrontPreviewController {
     @Body() dto: QuoteDto,
   ) {
     return this.storefront.previewQuote(req.currentBusinessId!, slug, dto);
+  }
+
+  /** Carrito de demostración de la vista previa: nunca crea pedidos. */
+  @Post('cart/quote')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  cartQuote(@Req() req: AuthenticatedRequest, @Body() dto: CartQuoteDto) {
+    return this.storefront.previewCartQuote(req.currentBusinessId!, dto.lines);
   }
 }
