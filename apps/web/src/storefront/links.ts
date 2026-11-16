@@ -14,6 +14,7 @@ export function publicLinks(subdomain: string, onStoreHost: boolean): Storefront
     productBase: `${base}/p`,
     quoteTemplate: `/api/storefront/${subdomain}/products/{slug}/quote`,
     brandBase: `/api/storefront/${subdomain}/brand`,
+    cartQuote: `/api/storefront/${subdomain}/cart/quote`,
   };
 }
 
@@ -24,6 +25,7 @@ export function previewLinks(): StorefrontLinks {
     productBase: "/vista-previa-tienda/p",
     quoteTemplate: "/api/proxy/commerce/storefront/preview/products/{slug}/quote",
     brandBase: null,
+    cartQuote: "/api/proxy/commerce/storefront/preview/cart/quote",
   };
 }
 

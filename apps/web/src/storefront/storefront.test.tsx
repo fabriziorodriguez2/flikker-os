@@ -93,7 +93,7 @@ const data = (patch: Partial<StorefrontData> = {}): StorefrontData => ({
   categories: [{ id: "c1", slug: "cafes", name: "Cafés", description: null }],
   products: [card(), card({ id: "p2", slug: "medialuna", name: "Medialuna", categoryId: null, available: false })],
   preview: null,
-  ordering: { enabled: false },
+  ordering: { enabled: false, cart: "off", cartScope: "public:test" },
   ...patch,
 });
 
@@ -250,7 +250,7 @@ describe("links, SEO y temas", () => {
     expect(own.alternates?.canonical).toBe("https://cafelaesquina.flikker.uy");
     const dev = storeMetadata(data(), { storeDomain: "flikker.uy", indexable: false });
     expect(dev.robots).toEqual({ index: false, follow: false });
-    const product: StorefrontProductData = { store: store(), design: DESIGN, product: detail(), category: null, preview: null, ordering: { enabled: false } };
+    const product: StorefrontProductData = { store: store(), design: DESIGN, product: detail(), category: null, preview: null, ordering: { enabled: false, cart: "off", cartScope: "public:test" } };
     expect(productMetadata(product, { storeDomain: "flikker.uy", indexable: true }).alternates?.canonical).toBe(
       "https://cafelaesquina.flikker.uy/p/latte",
     );
@@ -318,7 +318,7 @@ describe("tema estándar (render)", () => {
       product: detail(),
       category: { slug: "cafes", name: "Cafés" },
       preview: null,
-      ordering: { enabled: false },
+      ordering: { enabled: false, cart: "off", cartScope: "public:test" },
     };
     const html = renderToStaticMarkup(<theme.Product data={product} links={links} />);
     expect(html).toContain("Tamaño");
@@ -329,5 +329,32 @@ describe("tema estándar (render)", () => {
     expect(html).toContain("van a estar disponibles muy pronto");
     expect(html).toContain('href="/?categoria=cafes"');
     expect(html).not.toMatch(/<button[^>]*>\s*(Agregar|Comprar)/);
+    expect(html).not.toContain("Carrito");
+  });
+
+  it("C3.1 — vista previa: carrito de demostración en el encabezado y botón Agregar; nunca un pago", () => {
+    const product: StorefrontProductData = {
+      store: store(),
+      design: DESIGN,
+      product: detail(),
+      category: null,
+      preview: { status: "CONFIGURED_UNPUBLISHED", published: false, publicHost: null, hiddenProducts: { draft: 0, inactive: 0 } },
+      ordering: { enabled: false, cart: "demo", cartScope: "preview:store-1" },
+    };
+    const html = renderToStaticMarkup(<theme.Product data={product} links={previewLinks()} />);
+    expect(html).toContain('aria-label="Carrito vacío"');
+    expect(html).toContain("Agregar al carrito");
+    expect(html).toContain("el carrito es de demostración");
+    expect(html).not.toContain("van a estar disponibles muy pronto");
+    expect(html).not.toMatch(/Pagar|Mercado Pago|checkout/i);
+    const home = renderToStaticMarkup(
+      <theme.Home data={data({ mode: "preview", ordering: product.ordering, preview: product.preview })} links={previewLinks()} />,
+    );
+    expect(home).toContain('aria-label="Carrito vacío"');
+  });
+
+  it("C3.1 — cada modo cotiza el carrito en su propio endpoint", () => {
+    expect(previewLinks().cartQuote).toBe("/api/proxy/commerce/storefront/preview/cart/quote");
+    expect(publicLinks("cafelaesquina", true).cartQuote).toBe("/api/storefront/cafelaesquina/cart/quote");
   });
 });

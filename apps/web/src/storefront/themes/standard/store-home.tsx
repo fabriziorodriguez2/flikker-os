@@ -153,7 +153,7 @@ export default function StoreHome({ data, links }: HomeProps) {
   const { store, design } = data;
   const settings = design.settings;
   return (
-    <StoreShell store={store} design={design} links={links} preview={data.preview} aside={<OpenBadge store={store} />}>
+    <StoreShell store={store} design={design} links={links} preview={data.preview} ordering={data.ordering} aside={<OpenBadge store={store} />}>
       <Hero data={data} links={links} settings={settings} />
       <Featured data={data} links={links} settings={settings} />
       {data.products.length ? (

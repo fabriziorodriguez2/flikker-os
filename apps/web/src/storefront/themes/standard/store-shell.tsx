@@ -7,9 +7,12 @@ import {
   brandSrc,
   type StorefrontDesign,
   type StorefrontLinks,
+  type StorefrontOrdering,
   type StorefrontPreviewInfo,
   type StorefrontStore,
 } from "../../contract";
+import { CartProvider } from "../../cart/cart-context";
+import { CartButton, CartSheet } from "../../cart/cart-sheet";
 
 /** Logo del comercio o, si no tiene, sus iniciales sobre su color. */
 export function StoreLogo({
@@ -55,7 +58,7 @@ function PreviewBanner({ preview }: { preview: StorefrontPreviewInfo }) {
           {preview.published ? "Vista previa" : "Vista previa · Tu tienda todavía no está publicada"}
         </span>
         <span className="text-white/70">
-          Solo vos la ves. No se puede comprar.
+          Solo vos la ves. No se puede comprar: el carrito es de demostración.
           {hidden > 0
             ? ` ${hidden} ${hidden === 1 ? "producto no aparece" : "productos no aparecen"} porque ${hidden === 1 ? "está" : "están"} en borrador o en pausa.`
             : ""}
@@ -77,6 +80,7 @@ export default function StoreShell({
   preview,
   children,
   aside,
+  ordering,
 }: {
   store: StorefrontStore;
   /** C2.5 — fondo y tipografía elegidos por el comercio. */
@@ -86,9 +90,12 @@ export default function StoreShell({
   children: ReactNode;
   /** Algo fijo arriba a la derecha del encabezado (por ejemplo, abierto/cerrado). */
   aside?: ReactNode;
+  /** C3.1 — Con `cart` distinto de "off", la tienda tiene carrito (en C3.1, solo de demostración). */
+  ordering?: StorefrontOrdering;
 }) {
+  const cartOn = Boolean(ordering && ordering.cart !== "off");
   const theme = storeTheme(store.colors, BACKGROUNDS[design.settings.background] ?? BACKGROUNDS.cream);
-  return (
+  const shell = (
     <div
       style={themeStyle(theme, design.settings.typography)}
       data-theme-key={design.theme.key}
@@ -113,7 +120,10 @@ export default function StoreShell({
               {store.name}
             </span>
           </Link>
-          {aside}
+          <div className="flex shrink-0 items-center gap-2">
+            {aside}
+            {cartOn ? <CartButton /> : null}
+          </div>
         </div>
       </header>
       <main id="contenido" className="flex-1">
@@ -127,6 +137,13 @@ export default function StoreShell({
           <PoweredByFlikker className="text-[12px] text-[#6b645c]" />
         </div>
       </footer>
+      {cartOn ? <CartSheet /> : null}
     </div>
+  );
+  if (!cartOn || !ordering) return shell;
+  return (
+    <CartProvider scope={ordering.cartScope} endpoint={links.cartQuote} demo={ordering.cart === "demo"} productBase={links.productBase}>
+      {shell}
+    </CartProvider>
   );
 }

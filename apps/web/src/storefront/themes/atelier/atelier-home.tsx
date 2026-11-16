@@ -17,7 +17,7 @@ export default function AtelierHome({ data, links }: HomeProps) {
   const settings = design.settings;
   const cover = brandSrc(links, "cover", store.cover);
   return (
-    <StoreShell store={store} design={design} links={links} preview={data.preview} aside={<OpenBadge store={store} />}>
+    <StoreShell store={store} design={design} links={links} preview={data.preview} ordering={data.ordering} aside={<OpenBadge store={store} />}>
       {settings.sections.hero ? (
         <div className="relative isolate">
           <CoverImage src={cover} name={store.name} className="aspect-[4/5] max-h-[78vh] sm:aspect-[21/9]" />

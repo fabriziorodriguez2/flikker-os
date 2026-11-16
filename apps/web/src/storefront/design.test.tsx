@@ -75,7 +75,7 @@ const data = (settings: ThemeSettings = DEFAULT_SETTINGS, patch: Partial<Storefr
   products: [card(1), card(2, { available: false }), card(3, { hasVariants: true, priceTo: "1800.00", customizable: true })],
   featured: [],
   preview: null,
-  ordering: { enabled: false },
+  ordering: { enabled: false, cart: "off", cartScope: "public:test" },
   ...patch,
 });
 const product = (settings: ThemeSettings = DEFAULT_SETTINGS, themeKey = "standard"): StorefrontProductData => ({
@@ -83,7 +83,7 @@ const product = (settings: ThemeSettings = DEFAULT_SETTINGS, themeKey = "standar
   design: { theme: { key: themeKey, version: 1 }, settings },
   category: null,
   preview: null,
-  ordering: { enabled: false },
+  ordering: { enabled: false, cart: "off", cartScope: "public:test" },
   product: {
     ...card(3, { hasVariants: true, priceTo: "1800.00", customizable: true }),
     images: [],

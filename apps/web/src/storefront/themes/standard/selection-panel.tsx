@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { Check } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Minus, Plus } from "lucide-react";
+import { useCart } from "../../cart/cart-context";
 import type { PublicQuote, StorefrontProductDetail } from "../../contract";
 import { deltaLabel, formatMoney } from "../../format";
 import {
@@ -19,9 +20,12 @@ import { useQuote } from "../../use-quote";
 /**
  * Elegir variante y adicionales, con el precio que calcula el backend.
  *
- * Preparado para C3: `onAdd` recibe la selección y la cotización válida.
- * Hoy nadie lo pasa, así que NO se muestra ningún botón de compra: solo un
- * aviso claro de que los pedidos online todavía no están disponibles.
+ * C3.1: si la tienda tiene carrito (en C3.1, solo la vista previa en modo
+ * demostración), se elige la cantidad y se agrega. El precio y el total los
+ * calcula el backend con la cantidad. Con `?editar={clave}` en la URL, el
+ * panel abre la línea del carrito para cambiarla.
+ * Sin carrito, NO hay botón de compra: solo un aviso de que los pedidos
+ * online todavía no están disponibles.
  */
 export default function SelectionPanel({
   product,
@@ -34,9 +38,55 @@ export default function SelectionPanel({
   quoteEndpoint: string;
   onAdd?: (selection: { variantId: string | null; optionIds: string[] }, quote: PublicQuote) => void;
 }) {
+  const cart = useCart();
   const [state, setState] = useState<SelectionState>(emptySelection);
+  const [quantity, setQuantity] = useState(1);
+  const [editKey, setEditKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const optionIds = selectedOptionIds(state, product);
-  const { quote, loading, failed } = useQuote(quoteEndpoint, state.variantId, optionIds);
+  const { quote, loading, failed } = useQuote(quoteEndpoint, state.variantId, optionIds, 150, quantity);
+  const cartReady = cart?.ready ?? false;
+
+  // "Editar" desde el carrito: se abre con la elección de esa línea.
+  useEffect(() => {
+    if (!cart || !cartReady) return;
+    const key = new URLSearchParams(window.location.search).get("editar");
+    const line = key ? cart.state.lines.find((l) => l.key === key && l.productId === product.id) : null;
+    if (!line) return;
+    const options: Record<string, string[]> = {};
+    for (const g of product.modifierGroups) {
+      const ids = g.options.filter((o) => line.optionIds.includes(o.id)).map((o) => o.id);
+      if (ids.length) options[g.id] = ids;
+    }
+    setState({ variantId: product.variants.some((v) => v.id === line.variantId) ? line.variantId : null, options });
+    setQuantity(line.quantity);
+    setEditKey(line.key);
+    // Solo cuando el carrito terminó de cargar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartReady]);
+
+  function addToCart() {
+    if (!cart || !quote?.ok) return;
+    const line = {
+      productId: product.id,
+      slug: product.slug,
+      variantId: state.variantId,
+      optionIds,
+      quantity,
+      seen: { name: product.name, unitPrice: quote.unitPrice, currency: quote.currency },
+    };
+    const error = editKey ? cart.replace(editKey, line) : cart.add(line);
+    if (error === "MAX_LINES") {
+      setNotice("Tu carrito llegó al máximo de 30 productos distintos.");
+      return;
+    }
+    setNotice(error === "MAX_UNITS" ? "Llegaste al máximo de unidades del carrito: agregamos las que entraban." : null);
+    if (editKey) {
+      setEditKey(null);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    cart.setOpen(true);
+  }
   const missing = missingSteps(state, product);
   const currency = product.currency;
   const touched = Boolean(state.variantId) || optionIds.length > 0;
@@ -44,7 +94,7 @@ export default function SelectionPanel({
   const blocking = (quote?.errors ?? []).filter(
     (e) => !["VARIANT_REQUIRED", "GROUP_MIN"].includes(e.code),
   );
-  const totalText = quote ? formatMoney(quote.unitPrice, quote.currency) : null;
+  const totalText = quote ? formatMoney(cart ? quote.total : quote.unitPrice, quote.currency) : null;
 
   return (
     <div className="space-y-7">
@@ -166,7 +216,7 @@ export default function SelectionPanel({
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 lg:block">
           <div className="min-w-0">
             <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#6b645c]">
-              {quote?.complete ? "Precio final" : "Precio"}
+              {cart && quantity > 1 ? `Total · ${quantity} unidades` : quote?.complete ? "Precio final" : "Precio"}
             </p>
             <p
               aria-live="polite"
@@ -193,7 +243,42 @@ export default function SelectionPanel({
             ) : null}
           </div>
         </div>
-        {onAdd && quote?.ok ? (
+        {cart ? (
+          <div className="mx-auto mt-3 flex max-w-[1200px] items-center gap-3 lg:mt-4">
+            <div className="inline-flex shrink-0 items-center rounded-full bg-[var(--sf-surface)] ring-1 ring-black/[0.1]">
+              <button
+                type="button"
+                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                disabled={quantity <= 1}
+                aria-label="Una unidad menos"
+                className="flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)]"
+              >
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <span className="min-w-7 text-center text-[15px] font-semibold tabular-nums" aria-live="polite">
+                <span className="sr-only">Cantidad: </span>
+                {quantity}
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuantity((q) => Math.min(99, q + 1))}
+                disabled={quantity >= 99}
+                aria-label="Una unidad más"
+                className="flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={addToCart}
+              disabled={!quote?.ok || loading}
+              className="h-12 min-w-0 flex-1 rounded-full bg-[var(--sf-accent)] px-4 text-[15px] font-semibold text-[var(--sf-on-accent)] transition disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)] focus-visible:ring-offset-2"
+            >
+              {editKey ? "Guardar cambios" : "Agregar al carrito"}
+            </button>
+          </div>
+        ) : onAdd && quote?.ok ? (
           <button
             type="button"
             onClick={() => onAdd({ variantId: state.variantId, optionIds }, quote)}
@@ -207,6 +292,11 @@ export default function SelectionPanel({
             opciones.
           </p>
         )}
+        {cart && (notice || editKey) ? (
+          <p role="status" className="mx-auto mt-2 max-w-[1200px] text-[12.5px] text-[#5e574f]">
+            {notice ?? "Estás editando un producto de tu carrito."}
+          </p>
+        ) : null}
       </div>
     </div>
   );

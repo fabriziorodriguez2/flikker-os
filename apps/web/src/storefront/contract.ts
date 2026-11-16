@@ -148,7 +148,7 @@ export interface StorefrontData {
   /** Destacados en orden (vacío = no hay; nunca se inventan). */
   featured: StorefrontProductCard[];
   preview: StorefrontPreviewInfo | null;
-  ordering: { enabled: false };
+  ordering: StorefrontOrdering;
 }
 
 export interface StorefrontProductData {
@@ -157,7 +157,47 @@ export interface StorefrontProductData {
   product: StorefrontProductDetail;
   category: { slug: string; name: string } | null;
   preview: StorefrontPreviewInfo | null;
-  ordering: { enabled: false };
+  ordering: StorefrontOrdering;
+}
+
+/**
+ * C3.1 — Qué se puede hacer en la tienda. `cart: "demo"` = carrito de
+ * prueba (solo en la vista previa del dueño; no crea pedidos ni cobra).
+ * `cartScope` = clave del carrito en el navegador (una por tienda y modo).
+ */
+export interface StorefrontOrdering {
+  enabled: false;
+  cart: "demo" | "off";
+  cartScope: string;
+}
+
+export type CartLineStatus = "OK" | "INVALID" | "UNAVAILABLE" | "REMOVED";
+
+/** Cotización del carrito (espejo de `StorefrontCartQuote` de la API). */
+export interface CartQuoteLine {
+  key: string;
+  productId: string;
+  slug: string | null;
+  status: CartLineStatus;
+  name: string | null;
+  variantName: string | null;
+  options: { groupName: string; name: string; priceDelta: string }[];
+  quantity: number;
+  unitPrice: string | null;
+  total: string | null;
+  currency: string;
+  errors: { code: string; message: string }[];
+  image: StoreImage | null;
+}
+
+export interface CartQuote {
+  demo: boolean;
+  currency: string;
+  lines: CartQuoteLine[];
+  subtotal: string;
+  itemCount: number;
+  valid: boolean;
+  limits: { maxLines: number; maxUnits: number; maxPerLine: number };
 }
 
 export interface PublicQuote {
@@ -186,6 +226,8 @@ export interface StorefrontLinks {
   quoteTemplate: string;
   /** Logo y portada guardados en la base (solo tienda pública). */
   brandBase: string | null;
+  /** C3.1 — Cotización del carrito (POST). */
+  cartQuote: string;
 }
 
 export const productHref = (links: StorefrontLinks, slug: string) => `${links.productBase}/${encodeURIComponent(slug)}`;

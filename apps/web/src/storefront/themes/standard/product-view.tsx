@@ -13,7 +13,7 @@ export default function ProductView({ data, links }: ProductProps) {
   const { store, product, category } = data;
   const backHref = category ? `${links.home}${links.home.endsWith("/") ? "" : "/"}?categoria=${encodeURIComponent(category.slug)}` : links.home;
   return (
-    <StoreShell store={store} design={data.design} links={links} preview={data.preview} aside={<OpenBadge store={store} />}>
+    <StoreShell store={store} design={data.design} links={links} preview={data.preview} ordering={data.ordering} aside={<OpenBadge store={store} />}>
       <div className="mx-auto max-w-[1200px] px-4 pb-44 pt-5 sm:px-6 lg:pb-0 lg:pt-8">
         <nav aria-label="Ruta" className="mb-5 flex min-w-0 items-center gap-2 text-[13.5px] text-[#6b645c]">
           <Link
@@ -65,9 +65,11 @@ export default function ProductView({ data, links }: ProductProps) {
                 quoteEndpoint={quoteHref(links, product.slug)}
               />
             </div>
-            <p className="mt-4 rounded-[14px] bg-[var(--sf-accent-soft)] px-3.5 py-2.5 text-[13px] leading-snug text-[#3b352e] lg:hidden">
-              Los pedidos online de {store.name} van a estar disponibles muy pronto. Por ahora podés ver precios y opciones.
-            </p>
+            {data.ordering.cart === "off" ? (
+              <p className="mt-4 rounded-[14px] bg-[var(--sf-accent-soft)] px-3.5 py-2.5 text-[13px] leading-snug text-[#3b352e] lg:hidden">
+                Los pedidos online de {store.name} van a estar disponibles muy pronto. Por ahora podés ver precios y opciones.
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
