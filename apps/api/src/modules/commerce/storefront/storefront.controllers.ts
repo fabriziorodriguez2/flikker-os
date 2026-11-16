@@ -12,7 +12,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import { MembershipRole } from '@prisma/client';
 import type { Response } from 'express';
 import { Roles } from '../../../common/decorators/roles.decorator';
@@ -23,6 +23,7 @@ import type { AuthenticatedRequest } from '../../../common/types/request.types';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
 import { QuoteDto } from '../catalog/catalog.dto';
 import { StorefrontService } from './storefront.service';
+import { StorefrontThrottlerGuard } from './storefront-throttler.guard';
 
 /** Caché corta para lecturas públicas: un cambio del dueño se ve en ~1 minuto. */
 const PUBLIC_CACHE =
@@ -33,7 +34,7 @@ const PUBLIC_CACHE =
  * y solo existe si está publicada. Rate limit propio por IP.
  */
 @Controller('public/stores')
-@UseGuards(ThrottlerGuard)
+@UseGuards(StorefrontThrottlerGuard)
 export class PublicStorefrontController {
   constructor(private readonly storefront: StorefrontService) {}
 
