@@ -998,7 +998,7 @@ export default function OrdersClient() {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(320px,400px)_minmax(0,1fr)] lg:items-start">
         <div ref={listRef} className={`grid gap-3 ${selectedId ? "hidden lg:grid" : ""}`}>
-          <div role="tablist" aria-label="Pedidos por estado" className="-mx-1 flex gap-1 overflow-x-auto px-1">
+          <div role="tablist" aria-label="Pedidos por estado" className="flex flex-wrap gap-1">
             {VIEWS.map((v) => {
               const n = v.key === "history" ? null : counts?.[v.key];
               const active = view === v.key;
