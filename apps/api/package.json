@@ -103,6 +103,10 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
-    "maxWorkers": "50%"
+    "maxWorkers": "50%",
+    "reporters": [
+      "default",
+      "<rootDir>/../test/failure-reporter.cjs"
+    ]
   }
 }

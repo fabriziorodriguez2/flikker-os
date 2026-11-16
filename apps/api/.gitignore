@@ -60,3 +60,6 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Commerce: almacenamiento local de fotos (desarrollo)
 .storage-local/
+
+# Evidencia de tests que fallaron (test/failure-reporter.cjs)
+/.jest-failures
