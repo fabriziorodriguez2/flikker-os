@@ -1,0 +1,47 @@
+/* Tienda estándar (C2.4): solo lo que Tailwind no cubre. Colores = variables
+   validadas del comercio (ver brand.ts). */
+
+.sf-root {
+  --sf-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sf-scroll {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.sf-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Portada sin foto: los colores del comercio, con luz suave. Nada inventado. */
+.sf-cover-fallback {
+  background:
+    radial-gradient(120% 140% at 85% 0%, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 55%),
+    radial-gradient(90% 120% at 0% 100%, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0) 60%),
+    linear-gradient(120deg, var(--sf-cover-from), var(--sf-cover-to));
+}
+
+@keyframes sf-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.sf-rise {
+  animation: sf-rise 0.5s var(--sf-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-rise {
+    animation: none;
+  }
+  .sf-root * {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

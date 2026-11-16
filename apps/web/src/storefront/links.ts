@@ -1,0 +1,33 @@
+import type { StorefrontLinks } from "./contract";
+
+/**
+ * Links de una tienda pública.
+ *  - En su propio host (`{sub}.flikker.uy`): rutas desde la raíz.
+ *  - En la ruta de desarrollo del panel (`/tienda/{sub}`): con ese prefijo.
+ * La cotización y las imágenes de marca pasan por la web (`/api/storefront`),
+ * nunca directo a la API.
+ */
+export function publicLinks(subdomain: string, onStoreHost: boolean): StorefrontLinks {
+  const base = onStoreHost ? "" : `/tienda/${subdomain}`;
+  return {
+    home: base || "/",
+    productBase: `${base}/p`,
+    quoteTemplate: `/api/storefront/${subdomain}/products/{slug}/quote`,
+    brandBase: `/api/storefront/${subdomain}/brand`,
+  };
+}
+
+/** Vista previa del dueño: dentro del panel, con su sesión. */
+export function previewLinks(): StorefrontLinks {
+  return {
+    home: "/vista-previa-tienda",
+    productBase: "/vista-previa-tienda/p",
+    quoteTemplate: "/api/proxy/commerce/storefront/preview/products/{slug}/quote",
+    brandBase: null,
+  };
+}
+
+/** URL canónica (para SEO) de una tienda publicada. */
+export function canonicalUrl(subdomain: string, storeDomain: string, path = "/"): string {
+  return `https://${subdomain}.${storeDomain}${path === "/" ? "" : path}`;
+}
