@@ -1,6 +1,6 @@
 # Flikker Commerce — C2: plan técnico
 
-Estado: **C2.0 a C2.4 implementados en la rama local `commerce/c1`** (sin push ni deploy), con las decisiones del 2026-11-12:
+Estado: **C2.0 a C2.5 implementados en la rama local `commerce/c1`** (sin push ni deploy), con las decisiones del 2026-11-12:
 
 - tiendas en `*.flikker.uy`;
 - fotos en Supabase Storage;
@@ -191,6 +191,36 @@ Implementado como se describe en §3, con estos ajustes:
   - DNS y TLS del comodín (§0) y `trustHostHeader` en Railway, verificado con el dominio real;
   - el flujo de publicación (C3), que tiene que copiar las fotos al bucket público e invalidar la caché;
   - el proyecto Supabase de desarrollo, para probar la entrega real de fotos públicas.
+
+### C2.5 — Diseño de la tienda y temas (hecho, rama local)
+
+- **Sin duplicar la identidad:** título, descripción, colores y portada son los campos de C1 (`publicName`, `description`, `primaryColor`, `secondaryColor`, `coverImageUrl`), con la misma validación de imagen. Diseño solo manda los que cambiaron.
+- **Migración aditiva** `20261210090000_commerce_design_themes`:
+  - `commerce_stores`: `theme_key`, `theme_version`, `theme_settings` (JSON validado), `design_version` (bloqueo optimista) y `design_updated_at`;
+  - `commerce_products.featured_position` (0..7);
+  - `commerce_theme_grants` (tema a medida × negocio; revocar deja la fecha).
+- **Opciones cerradas** (`design/design-rules.ts`, con espejo en la web y un test que compara las listas):
+  - 5 fondos claros;
+  - 5 tipografías (editorial, moderno, minimalista, elegante, cercano), cargadas con `next/font` sin precarga;
+  - portada banner, dividida o mínima, alineada a la izquierda o centrada;
+  - tarjetas redondeadas, minimalistas o editoriales;
+  - catálogo en cuadrícula o lista, con densidad amplia o compacta;
+  - secciones opcionales (portada, destacados, categorías, descripción, contacto). **Horarios y condiciones de retiro y delivery, con la política de cancelación, no se pueden ocultar.**
+- **Lectura y escritura:** la lectura es tolerante (completa con valores válidos, así una actualización de tema no rompe nada); la escritura es estricta (claves o valores fuera de lista → 400).
+- **Contraste:** el texto de los botones tiene que llegar a 4.5:1 con blanco u oscuro, y el color principal a 3:1 contra el fondo. Diseño no deja guardar colores ilegibles, y en la tienda los colores viejos de C1 se oscurecen al mostrarse.
+- **API:**
+  - `GET/PUT /commerce/design`: una escritura por "Guardar"; 409 si otra pestaña guardó antes; nunca cambia el estado de la tienda;
+  - `PUT /commerce/design/featured`: lista completa y ordenada, hasta 8, misma tienda, sin archivados;
+  - `/platform/commerce/themes`: listar, habilitar y revocar temas a medida, solo administradores de Flikker;
+  - el contrato de la tienda suma `design` (tema efectivo y opciones) y `featured` (con las reglas públicas: sin pausados ni categorías ocultas; los agotados se marcan).
+- **Temas:** el catálogo de temas (API) define clave, versión, acceso (`all` o `granted`), valores propios y `migrate()`; el registro de la web, los componentes.
+  - Un permiso revocado o un tema retirado → la tienda vuelve sola al estándar y conserva sus opciones.
+  - **Atelier** es un tema a medida de ejemplo, que reutiliza componentes del estándar y no está habilitado para ningún negocio.
+- **Commerce → Diseño:**
+  - vista previa en vivo con los cambios sin guardar (`postMessage` solo entre el editor y su iframe, mismo origen), escritorio y celular;
+  - Guardar, Descartar y Restaurar predeterminado; aviso de cambios sin guardar (también al cerrar la pestaña);
+  - selector de destacados.
+- **Pendientes de C2.4 revisados:** el JSON-LD ya no declara disponibilidad de compra mientras no se pueda comprar. Los datos públicos siguen sin caché hasta tener la invalidación de C3.
 
 ### Límites y costos configurables (API)
 
