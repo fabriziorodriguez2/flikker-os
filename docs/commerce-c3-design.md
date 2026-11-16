@@ -1,6 +1,6 @@
 # Flikker Commerce — C3: carrito, checkout y pedidos (diseño técnico)
 
-Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito) implementado: solo en la vista previa privada, en modo demostración; C3.2 a C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
+Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito) y C3.2 (checkout y cotización final) implementados: solo en la vista previa privada, en modo demostración, sin crear pedidos ni cobrar; C3.3 a C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
 
 Principios que guían todo el diseño:
 
@@ -162,6 +162,15 @@ En la UI, el `SelectionPanel` de C2.4 ya tiene el lugar del botón (`onAdd`). C3
 
 ### 3.2 Checkout (C3.2)
 
+> **Implementado (2026-11-16), en modo demostración.** Cambios respecto del diseño original, a pedido del producto:
+> - **Flujo guiado en 5 pasos** (Tus datos → Entrega → Dirección o Retiro → Pago → Resumen) en vez de una sola página. Cada paso se puede volver a editar; el paso va en `?paso=N` (el botón "atrás" del navegador funciona) y los datos viven **solo en memoria** (nunca en localStorage, sessionStorage, la URL ni logs).
+> - Medios de pago por modalidad (`payment_methods`) y "pausar pedidos" (`orders_paused_*`) se adelantaron a C3.2 (migración `20261217090000_commerce_checkout`).
+> - Endpoints: `POST commerce/storefront/preview/checkout/quote` y `…/checkout/address` (dueño/admin). Los públicos (`/public/stores/{sub}/checkout/quote|address`) existen pero responden 404 mientras `PUBLIC_CART_ENABLED` sea false.
+> - `CheckoutQuote` (`storefront/checkout-quote.ts`, puro) reutiliza la cotización del carrito (`quoteSelection()`) y devuelve totales en Decimal, condiciones de envío, medios de pago de la modalidad, bloqueos por paso, avisos, identidad del comercio, información legal y `quoteHash`. `canPlaceOrder` es siempre false: el botón final dice "Confirmar pedido · Próximamente".
+> - El barrio sale **siempre** de las coordenadas confirmadas (`zoneAtPoint`); el DTO rechaza barrio, zona, tarifa, precios, totales y fecha programada.
+> - Capacidad: la regla (`capacityAvailable`) está, pero en C3.2 no hay pedidos activos que contar (0). C3.3 pasa el conteo real dentro de la transacción.
+
+
 Es una sola página con secciones que se completan en orden; no es un asistente de varias pantallas.
 
 1. **Tus datos** (obligatorios):
@@ -239,10 +248,10 @@ Todo es nuevo y aditivo. Los nombres de tabla van en `snake_case`, como el resto
 | Columna | Para qué |
 |---|---|
 | `next_order_number Int @default(1)` | Número público por tienda (#1, #2, …): legible, pero **nunca sirve para buscar un pedido** desde afuera |
-| `orders_paused_until DateTime?`, `orders_paused_reason String?` | "Pausar pedidos" por un rato o hasta reabrir. La tienda se sigue viendo, con "No estamos tomando pedidos ahora" |
+| `orders_paused_at`, `orders_paused_until DateTime?`, `orders_paused_reason String?` | **Ya en C3.2.** "Pausar pedidos" por un rato o hasta reabrir. La tienda se sigue viendo y el checkout no deja avanzar. Nunca toca pedidos ya hechos |
 | `acceptance_timeout_minutes Int @default(20)` | Cuánto puede esperar un pedido **no cobrado** sin respuesta antes de vencer (D3). Configurable por negocio |
 | `attention_alert_minutes Int @default(5)` | A partir de cuándo alertar por un pedido sin atender (D3) |
-| `payment_methods Json` | Medios aceptados **por modalidad** (D1): `{ pickup: ["ONLINE","CASH","CARD_ON_SITE"], delivery: ["ONLINE","CASH"] }`. Validado contra una lista cerrada; reemplaza a la intención de C1 (`paymentIntent`), que solo se usa como valor inicial sugerido |
+| `payment_methods Json` | **Ya en C3.2.** Medios aceptados **por modalidad** (D1): `{ pickup: ["CASH_ON_PICKUP","MERCADO_PAGO"], delivery: ["CASH_ON_DELIVERY","MERCADO_PAGO"] }`. Lista cerrada: el efectivo al retirar solo en retiro, el efectivo al recibir solo en delivery; Mercado Pago se puede elegir pero se muestra "Próximamente" hasta C4. Null = sin configurar (el checkout no ofrece ninguno). La intención de C1 (`paymentIntent`) solo se usa como sugerencia en el panel |
 
 **`CommerceOrder`:**
 
@@ -339,8 +348,8 @@ Una solicitud **nunca se rechaza sola**: siempre la decide una persona del comer
 | Fase | Migración | Contenido |
 |---|---|---|
 | C3.1 | — | Sin base de datos |
-| C3.2 | `…_commerce_checkout_consent` | Valor `COMMERCE_CHECKOUT` en `ConsentSource` |
-| C3.3 | `…_commerce_orders` | Pedidos, líneas, eventos, reservas, pagos, solicitudes, columnas nuevas de la tienda (medios por modalidad, plazos) y enums |
+| C3.2 | `20261217090000_commerce_checkout` (hecha, solo local) | Valor `COMMERCE_CHECKOUT` en `ConsentSource`; `payment_methods`; `orders_paused_at/until/reason` |
+| C3.3 | `…_commerce_orders` | Pedidos, líneas, eventos, reservas, pagos, solicitudes, columnas nuevas de la tienda (número de pedido, plazos) y enums |
 | C3.4 | `…_commerce_order_notifications` | Outbox, suscripciones push y reclamos de compras de invitado |
 | C3.5 | `…_commerce_payment_events` | Registro de webhooks, para dejarlo listo para C4 |
 
@@ -465,12 +474,15 @@ stateDiagram-v2
 
 ### 4.6 Derecho de arrepentimiento (Uruguay)
 
-> **Sujeto a revisión legal.** Según fuentes de prensa y de comercios (no encontré todavía el texto en IMPO), la reforma del art. 16 de la Ley 17.250 rige desde el **1.º de enero de 2027**:
+> **Confirmado en fuentes oficiales (2026-11-16):** [Ley 20.531, art. 108 (IMPO)](https://www.impo.com.uy/bases/leyes-originales/20531-2026/108), que sustituye el art. 16 de la Ley 17.250, y el [comunicado del MEF/UDECO del 12/11/2026](https://www.gub.uy/ministerio-economia-finanzas/comunicacion/noticias/udeco-informo-sobre-cambios-compras-web-nuevo-boton-arrepentimiento-10-dias). Vigencia: **1.º de enero de 2027**. Hasta el 31/12/2026 rige el texto anterior (5 días hábiles). Lo que establece:
 > - el plazo pasa de 5 días hábiles a **10 días corridos**, contados desde la operación, la entrega o el inicio del servicio;
 > - las tiendas online tienen que mostrar un **"Botón de arrepentimiento"**;
 > - si no se informa el derecho, el plazo no empieza a correr.
 >
-> Las excepciones exactas no están confirmadas. El diseño no las codifica como reglas automáticas.
+> - el proveedor debe informar el derecho por escrito, de forma clara; si no lo hace, el consumidor puede ejercerlo en cualquier momento;
+> - excepciones (según el MEF): productos a medida o personalizados, perecederos, salud o higiene desprecintados, grabaciones o software abiertos, diarios y revistas, subastas, y servicios de gastronomía, alojamiento, transporte o esparcimiento para una fecha concreta.
+>
+> **Implementado en C3.2:** `withdrawalRight(fecha)` en `checkout-rules.ts` elige el régimen según la fecha local de la tienda y el checkout lo muestra antes de confirmar, con las fuentes y una versión descargable. Las excepciones **solo informan**: el sistema nunca rechaza una solicitud por su cuenta. El botón y el flujo de solicitudes se conectan al motor de pedidos (C3.3–C3.4).
 
 Cómo se implementa, sin quitarle ningún derecho al consumidor:
 
@@ -825,4 +837,4 @@ Cada fase termina con commits locales chicos, la suite completa, typecheck, lint
 | D5 | 24 meses como propuesta inicial para datos personales operativos, **sujeto a revisión legal**. Clases de datos con plazos separados y anonimización segura | §9 |
 | D6 | El comprador cancela solo antes de la aceptación, si el estado del pago lo permite; después, **solicita** cancelación o devolución. Derecho de arrepentimiento con botón visible (reforma vigente desde el 1/1/2027, a confirmar con legal). Ninguna regla elimina derechos del consumidor | `CommerceOrderRequest` (§4.1), §4.3, §4.6 |
 
-**Para revisión legal antes de publicar tiendas que vendan:** texto final de la reforma del derecho de arrepentimiento y sus excepciones, plazos de conservación por clase de dato (§9), y textos de consentimiento del checkout.
+**Para revisión legal antes de publicar tiendas que vendan:** cómo aplicar las excepciones del derecho de arrepentimiento a cada rubro (la norma ya está confirmada: §4.6), plazos de conservación por clase de dato (§9), textos de consentimiento del checkout (versión `commerce-checkout-2026-11-v1`) y las obligaciones de las resoluciones Mercosur 17/26 y 31/26 citadas por el MEF (datos mínimos del proveedor, resumen previo, reclamos en línea).

@@ -145,11 +145,15 @@ describe('CheckoutLeadsService (integration)', () => {
   });
 
   it('no persiste nada cuando la validación falla', async () => {
-    const before = await prisma.checkoutLead.count();
+    // Contar solo lo de ESTE pedido: otras suites crean leads en paralelo y un
+    // conteo de toda la tabla fallaba de vez en cuando (14 → 15).
+    const businessName = `Sin persistir ${randomUUID()}`;
     await expect(
-      service.createIntent(payload({ email: 'roto' })),
+      service.createIntent(payload({ email: 'roto', businessName })),
     ).rejects.toThrow();
-    expect(await prisma.checkoutLead.count()).toBe(before);
+    expect(await prisma.checkoutLead.count({ where: { businessName } })).toBe(
+      0,
+    );
   });
 
   // ── idempotencia ────────────────────────────────────────────────────
