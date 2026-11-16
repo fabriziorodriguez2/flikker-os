@@ -344,7 +344,7 @@ describe("tema estándar (render)", () => {
     const html = renderToStaticMarkup(<theme.Product data={product} links={previewLinks()} />);
     expect(html).toContain('aria-label="Carrito vacío"');
     expect(html).toContain("Agregar al carrito");
-    expect(html).toContain("el carrito es de demostración");
+    expect(html).toContain("Los pedidos que confirmes acá son de prueba");
     expect(html).not.toContain("van a estar disponibles muy pronto");
     expect(html).not.toMatch(/Pagar|Mercado Pago|checkout/i);
     const home = renderToStaticMarkup(

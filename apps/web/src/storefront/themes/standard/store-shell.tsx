@@ -58,7 +58,7 @@ function PreviewBanner({ preview }: { preview: StorefrontPreviewInfo }) {
           {preview.published ? "Vista previa" : "Vista previa · Tu tienda todavía no está publicada"}
         </span>
         <span className="text-white/70">
-          Solo vos la ves. No se puede comprar: el carrito es de demostración.
+          Solo vos la ves. Los pedidos que confirmes acá son de prueba: no se cobran ni se le avisa a nadie.
           {hidden > 0
             ? ` ${hidden} ${hidden === 1 ? "producto no aparece" : "productos no aparecen"} porque ${hidden === 1 ? "está" : "están"} en borrador o en pausa.`
             : ""}
