@@ -1,3 +1,4 @@
+import { ordersPaused, readPaymentMethods } from './storefront/checkout-rules';
 import { ConflictException, Injectable } from '@nestjs/common';
 import { CommerceStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -285,6 +286,12 @@ export class CommerceService {
       cancellationPolicy: store.cancellationPolicy,
       maxConcurrentOrders: store.maxConcurrentOrders,
       paymentIntent: store.paymentIntent,
+      paymentMethods: readPaymentMethods(store.paymentMethods),
+      ordersPause: {
+        paused: ordersPaused(store, new Date()),
+        until: store.ordersPausedUntil,
+        reason: store.ordersPausedReason,
+      },
     };
   }
 }

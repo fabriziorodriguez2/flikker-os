@@ -1,3 +1,4 @@
+import { validatePaymentMethods } from './storefront/checkout-rules';
 import {
   BadRequestException,
   ConflictException,
@@ -77,7 +78,7 @@ const EDITABLE_AFTER_SETUP: CommerceStatus[] = [
   CommerceStatus.PAUSED,
 ];
 
-type ZoneRow = CommerceDeliveryZone;
+export type ZoneRow = CommerceDeliveryZone;
 
 /**
  * Configuración de la tienda (onboarding y edición posterior). Todo se
@@ -297,6 +298,90 @@ export class CommerceSetupService {
       custom: dto.custom ?? current.custom,
     };
     return this.saveStore(store, { paymentIntent: next });
+  }
+
+  // ── Medios de pago por modalidad (C3.2, decisión D1) ────────────────
+
+  /**
+   * Qué medios acepta el comercio en retiro y en delivery. Lista cerrada: el
+   * efectivo al retirar solo en retiro y el efectivo al recibir solo en
+   * delivery. Mercado Pago se puede dejar elegido, pero no opera hasta C4.
+   * La intención de C1 se mantiene sincronizada (resumen, compatibilidad).
+   */
+  async updatePaymentMethods(
+    businessId: string,
+    userId: string,
+    input: { pickup: string[]; delivery: string[] },
+  ) {
+    const store = await this.requireEditable(businessId);
+    const checked = validatePaymentMethods(input);
+    if (!checked.ok) throw new BadRequestException(checked.message);
+    const value = checked.value;
+    const all = [...value.pickup, ...value.delivery];
+    const intent = readPaymentIntent(store.paymentIntent);
+    const result = await this.saveStore(store, {
+      paymentMethods: value as unknown as Prisma.InputJsonValue,
+      paymentIntent: {
+        ...intent,
+        mercadoPago: all.includes('MERCADO_PAGO'),
+        cash: all.some((c) => c !== 'MERCADO_PAGO'),
+      },
+    });
+    await this.audit.log({
+      action: 'COMMERCE_PAYMENT_METHODS_UPDATED',
+      entityType: 'CommerceStore',
+      entityId: store.id,
+      userId,
+      businessId,
+      metadata: { pickup: value.pickup, delivery: value.delivery },
+    });
+    return { ...result, paymentMethods: value };
+  }
+
+  // ── Pausar la recepción de pedidos (C3.2) ───────────────────────────
+
+  /**
+   * La tienda se sigue viendo, pero el checkout no deja avanzar. Nunca
+   * cancela ni modifica pedidos ya hechos.
+   */
+  async updateOrdersPause(
+    businessId: string,
+    userId: string,
+    input: { paused: boolean; minutes?: number | null; reason?: string | null },
+    now = new Date(),
+  ) {
+    const store = await this.requireEditable(businessId);
+    const data = input.paused
+      ? {
+          ordersPausedAt: now,
+          ordersPausedUntil: input.minutes
+            ? new Date(now.getTime() + input.minutes * 60_000)
+            : null,
+          ordersPausedReason: input.reason?.trim() || null,
+        }
+      : {
+          ordersPausedAt: null,
+          ordersPausedUntil: null,
+          ordersPausedReason: null,
+        };
+    await this.prisma.commerceStore.update({ where: { id: store.id }, data });
+    await this.audit.log({
+      action: input.paused
+        ? 'COMMERCE_ORDERS_PAUSED'
+        : 'COMMERCE_ORDERS_RESUMED',
+      entityType: 'CommerceStore',
+      entityId: store.id,
+      userId,
+      businessId,
+      metadata: input.paused
+        ? { minutes: input.minutes ?? null, until: data.ordersPausedUntil }
+        : {},
+    });
+    return {
+      paused: input.paused,
+      until: data.ordersPausedUntil,
+      reason: data.ordersPausedReason,
+    };
   }
 
   // ── Avance del onboarding ─────────────────────────────────────────────
@@ -757,50 +842,20 @@ export class CommerceSetupService {
       return { covered: false, reason: 'DELIVERY_DISABLED' as const, ...none };
     }
     const zones = await this.zonesOf(store.id);
-    const byNeighborhood = zones.filter(
-      (z) => z.kind === CommerceZoneKind.NEIGHBORHOOD,
-    );
-    if (byNeighborhood.length > 0) {
-      const nb = neighborhoodAt(byNeighborhood[0].cityId!, point);
-      if (!nb) {
-        return { covered: false, reason: 'OUTSIDE_CITY' as const, ...none };
-      }
-      const neighborhood = { id: nb.id, name: nb.name };
-      const zone = byNeighborhood.find(
-        (z) => z.neighborhoodId === nb.id && z.active,
-      );
-      if (!zone) {
-        return {
-          covered: false,
-          reason: 'NEIGHBORHOOD_NOT_COVERED' as const,
-          ...none,
-          neighborhood,
-        };
-      }
-      const view = zoneView(zone);
+    const match = zoneAtPoint(zones, point);
+    if (!match.zone) {
       return {
-        covered: true,
-        reason: null,
-        neighborhood,
-        zone: view,
-        quote: deliveryQuote(view, orderAmount),
+        covered: false,
+        reason: match.reason!,
+        ...none,
+        neighborhood: match.neighborhood,
       };
     }
-    // Compatibilidad: zonas del editor anterior, hasta que pase a barrios.
-    const match = resolveZone(
-      point,
-      zones
-        .filter((z) => z.geometry !== null)
-        .map((z) => ({ ...z, ring: ringOf(z) })),
-    );
-    if (!match) {
-      return { covered: false, reason: 'OUTSIDE_ZONES' as const, ...none };
-    }
-    const view = zoneView(match);
+    const view = zoneView(match.zone);
     return {
       covered: true,
       reason: null,
-      neighborhood: null,
+      neighborhood: match.neighborhood,
       zone: view,
       quote: deliveryQuote(view, orderAmount),
     };
@@ -996,6 +1051,51 @@ export function ringOf(zone: Pick<ZoneRow, 'geometry'>): Position[] {
 }
 
 const num = (d: Prisma.Decimal | null) => (d === null ? null : Number(d));
+
+export type CoverageMiss =
+  | 'OUTSIDE_CITY'
+  | 'NEIGHBORHOOD_NOT_COVERED'
+  | 'OUTSIDE_ZONES';
+
+/**
+ * Zona que cubre un punto, con el barrio OFICIAL donde cae (límites
+ * completos del catálogo). Es geometría pura: la usan el panel, la
+ * cotización del checkout (C3.2) y la creación del pedido (C3.3).
+ * `zones`: sin archivar y ordenadas por precedencia.
+ */
+export function zoneAtPoint(
+  zones: ZoneRow[],
+  point: { lat: number; lng: number },
+): {
+  zone: ZoneRow | null;
+  neighborhood: { id: string; name: string } | null;
+  reason: CoverageMiss | null;
+} {
+  const byNeighborhood = zones.filter(
+    (z) => z.kind === CommerceZoneKind.NEIGHBORHOOD,
+  );
+  if (byNeighborhood.length > 0) {
+    const nb = neighborhoodAt(byNeighborhood[0].cityId!, point);
+    if (!nb) return { zone: null, neighborhood: null, reason: 'OUTSIDE_CITY' };
+    const neighborhood = { id: nb.id, name: nb.name };
+    const zone = byNeighborhood.find(
+      (z) => z.neighborhoodId === nb.id && z.active,
+    );
+    return zone
+      ? { zone, neighborhood, reason: null }
+      : { zone: null, neighborhood, reason: 'NEIGHBORHOOD_NOT_COVERED' };
+  }
+  // Compatibilidad: zonas del editor anterior, hasta que pase a barrios.
+  const match = resolveZone(
+    point,
+    zones
+      .filter((z) => z.geometry !== null)
+      .map((z) => ({ ...z, ring: ringOf(z) })),
+  );
+  return match
+    ? { zone: match, neighborhood: null, reason: null }
+    : { zone: null, neighborhood: null, reason: 'OUTSIDE_ZONES' };
+}
 
 export function zoneView(zone: ZoneRow) {
   return {

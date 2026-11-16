@@ -94,6 +94,8 @@ import {
   ],
   exports: [
     CommerceService,
+    CommerceSetupService,
+    GeocodingService,
     CommerceMediaService,
     CommerceCatalogService,
     CommerceDesignService,

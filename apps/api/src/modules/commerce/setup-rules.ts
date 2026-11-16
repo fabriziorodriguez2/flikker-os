@@ -225,6 +225,8 @@ export interface StoreForSteps {
   orderHours: unknown;
   prepTimeMinutes: number | null;
   paymentIntent: unknown;
+  /** C3.2: medios por modalidad. Null = todavía rige la intención de C1. */
+  paymentMethods?: unknown;
 }
 
 export const SETUP_STEP_TITLES = [
@@ -300,6 +302,26 @@ export function stepProblems(
       );
       break;
     case 5: {
+      const methods = store.paymentMethods as
+        | { pickup?: unknown; delivery?: unknown }
+        | null
+        | undefined;
+      if (methods && typeof methods === 'object') {
+        const has = (list: unknown) => Array.isArray(list) && list.length > 0;
+        if (store.pickupEnabled) {
+          need(
+            has(methods.pickup),
+            'Elegí cómo cobrás los pedidos para retirar.',
+          );
+        }
+        if (store.deliveryEnabled) {
+          need(
+            has(methods.delivery),
+            'Elegí cómo cobrás los pedidos con delivery.',
+          );
+        }
+        break;
+      }
       const intent = readPaymentIntent(store.paymentIntent);
       need(
         intent.mercadoPago || intent.cash || intent.custom,

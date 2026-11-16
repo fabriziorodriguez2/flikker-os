@@ -1,4 +1,8 @@
 import {
+  UpdateOrdersPauseDto,
+  UpdatePaymentMethodsDto,
+} from './storefront/checkout.dto';
+import {
   Body,
   Controller,
   Delete,
@@ -95,6 +99,32 @@ export class CommerceSetupController {
     @Body() dto: UpdatePaymentIntentDto,
   ) {
     return this.setup.updatePaymentIntent(req.currentBusinessId!, dto);
+  }
+
+  /** C3.2 — Medios de pago por modalidad (retiro / delivery). */
+  @Patch('payment-methods')
+  paymentMethods(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdatePaymentMethodsDto,
+  ) {
+    return this.setup.updatePaymentMethods(
+      req.currentBusinessId!,
+      req.user.id,
+      dto,
+    );
+  }
+
+  /** C3.2 — Pausar o reanudar la recepción de pedidos. */
+  @Patch('orders-pause')
+  ordersPause(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateOrdersPauseDto,
+  ) {
+    return this.setup.updateOrdersPause(
+      req.currentBusinessId!,
+      req.user.id,
+      dto,
+    );
   }
 
   @Post('steps/:step/complete')

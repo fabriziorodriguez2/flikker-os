@@ -76,6 +76,7 @@ const BUSINESS_OFFLINE: BusinessStatus[] = [
 
 const BUSINESS_FIELDS = {
   name: true,
+  legalName: true,
   shortBio: true,
   description: true,
   logoUrl: true,
@@ -87,7 +88,7 @@ const BUSINESS_FIELDS = {
   status: true,
 } satisfies Prisma.BusinessSelect;
 
-type StoreWithBusiness = Prisma.CommerceStoreGetPayload<{
+export type StoreWithBusiness = Prisma.CommerceStoreGetPayload<{
   include: { business: { select: typeof BUSINESS_FIELDS } };
 }>;
 
@@ -514,7 +515,8 @@ export class StorefrontService {
     );
   }
 
-  private async cartQuote(
+  /** También la usa el checkout (C3.2): mismas reglas, mismos datos. */
+  async cartQuote(
     store: StoreWithBusiness,
     lines: CartLineInput[],
     mode: StorefrontMode,

@@ -23,6 +23,8 @@ import type { AuthenticatedRequest } from '../../../common/types/request.types';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
 import { QuoteDto } from '../catalog/catalog.dto';
 import { CartQuoteDto } from './cart.dto';
+import { CheckoutAddressDto, CheckoutQuoteDto } from './checkout.dto';
+import { StorefrontCheckoutService } from './checkout.service';
 import { StorefrontService } from './storefront.service';
 import { StorefrontThrottlerGuard } from './storefront-throttler.guard';
 
@@ -39,7 +41,10 @@ const PUBLIC_CACHE = 'public, no-cache';
 @Controller('public/stores')
 @UseGuards(StorefrontThrottlerGuard)
 export class PublicStorefrontController {
-  constructor(private readonly storefront: StorefrontService) {}
+  constructor(
+    private readonly storefront: StorefrontService,
+    private readonly checkout: StorefrontCheckoutService,
+  ) {}
 
   @Get(':subdomain')
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
@@ -80,6 +85,33 @@ export class PublicStorefrontController {
     return this.storefront.publicCartQuote(subdomain, dto.lines);
   }
 
+  /**
+   * C3.2 — Cotización final del checkout. Apagada mientras el carrito público
+   * esté apagado (404). Solo lectura: no crea pedidos, no reserva ni cobra.
+   */
+  @Post(':subdomain/checkout/quote')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  checkoutQuote(
+    @Param('subdomain') subdomain: string,
+    @Body() dto: CheckoutQuoteDto,
+  ) {
+    return this.checkout.publicQuote(subdomain, dto);
+  }
+
+  /** C3.2 — Búsqueda de la dirección de entrega (cuesta créditos: tope bajo). */
+  @Post(':subdomain/checkout/address')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  checkoutAddress(
+    @Param('subdomain') subdomain: string,
+    @Body() dto: CheckoutAddressDto,
+  ) {
+    return this.checkout.publicAddress(subdomain, dto.q);
+  }
+
   @Get(':subdomain/brand/:kind')
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
   async brand(
@@ -114,7 +146,10 @@ export class PublicStorefrontController {
 @UseGuards(JwtGuard, TenantGuard, CheckinV2Guard, RolesGuard)
 @Roles(MembershipRole.OWNER, MembershipRole.ADMIN)
 export class StorefrontPreviewController {
-  constructor(private readonly storefront: StorefrontService) {}
+  constructor(
+    private readonly storefront: StorefrontService,
+    private readonly checkout: StorefrontCheckoutService,
+  ) {}
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
@@ -147,5 +182,26 @@ export class StorefrontPreviewController {
   @Header('Cache-Control', 'private, no-store')
   cartQuote(@Req() req: AuthenticatedRequest, @Body() dto: CartQuoteDto) {
     return this.storefront.previewCartQuote(req.currentBusinessId!, dto.lines);
+  }
+
+  /** Checkout de demostración: valida todo, nunca crea pedidos ni cobra. */
+  @Post('checkout/quote')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  checkoutQuote(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CheckoutQuoteDto,
+  ) {
+    return this.checkout.previewQuote(req.currentBusinessId!, dto);
+  }
+
+  @Post('checkout/address')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  checkoutAddress(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CheckoutAddressDto,
+  ) {
+    return this.checkout.previewAddress(req.currentBusinessId!, dto.q);
   }
 }

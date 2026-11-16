@@ -5,6 +5,7 @@ import {
   StorefrontPreviewController,
 } from './storefront.controllers';
 import { StorefrontService } from './storefront.service';
+import { StorefrontCheckoutService } from './checkout.service';
 
 /**
  * Tienda online (C2.4): API pública por subdominio y vista previa del
@@ -14,6 +15,6 @@ import { StorefrontService } from './storefront.service';
 @Module({
   imports: [CommerceModule],
   controllers: [PublicStorefrontController, StorefrontPreviewController],
-  providers: [StorefrontService],
+  providers: [StorefrontService, StorefrontCheckoutService],
 })
 export class StorefrontModule {}

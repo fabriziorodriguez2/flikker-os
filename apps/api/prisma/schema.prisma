@@ -3979,6 +3979,9 @@ enum ConsentSource {
   PLATFORM
   /// El cliente lo cambió desde Mi Flikker.
   MI_FLIKKER
+  /// Casilla opcional del checkout de una tienda (Commerce C3.2): solo ese
+  /// comercio y ese canal; nunca es requisito para comprar.
+  COMMERCE_CHECKOUT
   /// Autorización anterior a Flikker, importada con origen, alcance y fecha
   /// verificables (ver ConsentAuditService).
   LEGACY_IMPORT
@@ -4352,6 +4355,19 @@ model CommerceStore {
   /// Paso 5 — solo intención (qué medios quiere usar). Sin credenciales: la
   /// conexión real llega en la fase de pagos.
   paymentIntent Json? @map("payment_intent")
+
+  /// C3.2 — Medios de pago aceptados POR MODALIDAD (decisión D1):
+  /// { pickup: ["CASH_ON_PICKUP","MERCADO_PAGO"], delivery: ["CASH_ON_DELIVERY"] }.
+  /// Lista cerrada validada en checkout-rules.ts. Null = todavía no lo
+  /// configuró: el checkout no ofrece ningún medio (nunca se adivina).
+  paymentMethods Json? @map("payment_methods")
+
+  /// C3.2 — "Pausar pedidos": la tienda se sigue viendo, pero el checkout no
+  /// deja avanzar. Sin fecha de fin = hasta que el dueño la reanude. Nunca
+  /// toca pedidos ya hechos.
+  ordersPausedAt     DateTime? @map("orders_paused_at")
+  ordersPausedUntil  DateTime? @map("orders_paused_until")
+  ordersPausedReason String?   @map("orders_paused_reason")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
