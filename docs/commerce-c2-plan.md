@@ -1,6 +1,6 @@
 # Flikker Commerce — C2: plan técnico
 
-Estado: **plan actualizado, sin implementar**, con las decisiones del 2026-11-12:
+Estado: **C2.0 a C2.4 implementados en la rama local `commerce/c1`** (sin push ni deploy), con las decisiones del 2026-11-12:
 
 - tiendas en `*.flikker.uy`;
 - fotos en Supabase Storage;
@@ -155,6 +155,42 @@ Implementado como se describe en §3, con estos ajustes:
   - con variantes, el stock del producto no cuenta y hace falta al menos una variante vendible;
   - un grupo obligatorio sin opciones suficientes disponibles deja el producto agotado y aparece como aviso en el panel.
 - **Panel:** variantes y adicionales en la edición del producto, sin tocar la alta rápida; página Commerce → Adicionales; vista previa interactiva con el precio calculado en el backend.
+
+### C2.4 — Tienda online pública y vista previa privada (hecho, rama local)
+
+- **Infraestructura verificada antes de tocar nada:**
+  - `proxy.ts` **no** detectaba subdominios: solo protegía `/dashboard`. Ahora resuelve las tiendas.
+  - `*.flikker.uy` sigue sin existir en DNS. No se tocó DNS, Cloudflare, Railway ni Vercel.
+- **Ruteo** (`apps/web/src/storefront/host.ts` + `proxy.ts`):
+  - el tenant sale **solo** del encabezado `Host`; `X-Forwarded-Host` y el marcador interno no se pueden falsificar (el proxy lo borra en cualquier otro host);
+  - `{sub}.flikker.uy` con una sola etiqueta válida → rewrite a `/tienda/{sub}`. Reservados (la misma lista que la API, un test lo compara), varios niveles y formatos inválidos → 404;
+  - en un host de tiendas no existe el panel: `/dashboard`, `/login` y `/api/proxy` quedan dentro de `/tienda/{sub}` y dan 404. A la tienda no le llega ninguna cookie;
+  - desarrollo sin DNS: `{sub}.localhost:3100` o la ruta directa `/tienda/{sub}` (siempre `noindex`);
+  - dominios propios: sería otro `kind` de `resolveStoreHost`, con una tabla de dominios verificados (no implementado).
+- **API** (`StorefrontModule`, aparte de `CommerceModule` por el throttler):
+  - `GET /public/stores/:subdomain`, `GET .../products/:slug`, `POST .../products/:slug/quote`, `GET .../brand/:kind`;
+  - **404 idéntico** para una tienda inexistente, no publicada (`≠ ACTIVE`) o de un negocio suspendido o inactivo;
+  - contrato `StorefrontData` armado con listas explícitas: sin `businessId`, SKU, stock exacto, versiones ni configuración interna;
+  - `/commerce/storefront/preview` (JWT + tenant + OWNER/ADMIN, `no-store`, `X-Robots-Tag: noindex`): los mismos datos que vería el público.
+- **Disponibilidad:** `publicProductWhere()`, más variantes ofrecidas y vendibles, stock, "agotado hoy", grupos obligatorios imposibles (`blockedGroupIds()`, con las reglas de `groupIssue`) y opciones archivadas o apagadas. El pendiente de C2.3 quedó corregido: los filtros del panel usan la misma regla.
+- **Precio:** siempre `quoteSelection()` en el backend. La web solo formatea. La cotización pública no devuelve el snapshot (lleva SKU).
+- **Fotos:**
+  - tienda pública: **solo** fotos copiadas al bucket público (`publishedAt`), nunca firmadas;
+  - vista previa: URLs firmadas del bucket privado, **en una sola firma en lote** (también en el detalle del panel);
+  - logo y portada de C1 (data URI en la base): en la tienda pública se sirven aparte, con caché inmutable por versión; nunca SVG.
+- **Rate limit:** la API no confía en `X-Forwarded-For`. Con `STOREFRONT_PROXY_KEY` (la misma en web y API), la cotización se limita por visitante y el render del servidor no consume cupo. Sin la clave, se limita por IP de la conexión.
+- **Caché:** los datos públicos se leen **sin caché**. Con revalidación cada 60 s, una tienda despublicada se seguía viendo (verificado en local). C3 tiene que llamar a `revalidateTag("storefront:{sub}")` en cada cambio de estado o catálogo antes de volver a cachear.
+- **Tema estándar** (`apps/web/src/storefront/themes/standard`):
+  - registro de temas y contrato `HomeProps`/`ProductProps`; un tema no llama a la API ni calcula precios, y nunca hay código del comercio;
+  - colores del comercio validados (`#rrggbb`) y con contraste AA garantizado;
+  - Fraunces e Instrument Sans; fotos responsive (`srcset` 400/800/1600) y Flikker discreto en el pie;
+  - `SelectionPanel` acepta `onAdd` para C3. Hoy nadie lo pasa: no hay botones de compra.
+- **SEO:** metadatos y Open Graph por tienda y producto, canónica al subdominio, JSON-LD `Product`, y `robots.txt` y `sitemap.xml` por tienda. Solo se indexa una tienda publicada servida desde su propio host.
+- **Verificado con un build de producción** (`next build` + servidor standalone): el rewrite es interno y el marcador llega. En `next dev`, `{sub}.localhost` se reenvía como rewrite externo; solo ahí los links usan `X-Forwarded-Host` como respaldo.
+- **Pendiente para publicar de verdad:**
+  - DNS y TLS del comodín (§0) y `trustHostHeader` en Railway, verificado con el dominio real;
+  - el flujo de publicación (C3), que tiene que copiar las fotos al bucket público e invalidar la caché;
+  - el proyecto Supabase de desarrollo, para probar la entrega real de fotos públicas.
 
 ### Límites y costos configurables (API)
 
