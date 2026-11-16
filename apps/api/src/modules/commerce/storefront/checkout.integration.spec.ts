@@ -13,6 +13,7 @@ import {
   CommerceZoneKind,
   ExperienceVersion,
   MembershipRole,
+  Prisma,
 } from '@prisma/client';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -315,8 +316,10 @@ describe('Flikker Commerce — checkout (C3.2, integration)', () => {
     expect(q).toMatchObject({
       demo: true,
       ready: true,
-      canPlaceOrder: false,
-      placeOrderLabel: 'Confirmar pedido · Próximamente',
+      // C3.3: en la vista previa se confirma un pedido de PRUEBA (esta
+      // cotización no escribe nada; confirmar es otro endpoint).
+      canPlaceOrder: true,
+      placeOrderLabel: 'Confirmar pedido de prueba',
       totals: { subtotal: '451.50', deliveryFee: '0.00', total: '451.50' },
       payment: { selected: 'CASH_ON_PICKUP' },
       store: {
@@ -345,10 +348,13 @@ describe('Flikker Commerce — checkout (C3.2, integration)', () => {
     expect(
       await prisma.customer.count({ where: { businessId: ctx.biz } }),
     ).toBe(0);
-    const tables = await prisma.$queryRaw<{ n: bigint }[]>`
-      SELECT count(*)::bigint AS n FROM information_schema.tables
-      WHERE table_name IN ('commerce_orders', 'commerce_order', 'commerce_payments', 'commerce_stock_reservations')`;
-    expect(Number(tables[0].n)).toBe(0);
+    // Cotizar nunca crea pedidos, reservas ni pagos (confirmar es otro endpoint).
+    const where = { businessId: ctx.biz };
+    expect([
+      await prisma.commerceOrder.count({ where }),
+      await prisma.commerceStockReservation.count({ where }),
+      await prisma.commercePayment.count({ where }),
+    ]).toEqual([0, 0, 0]);
   });
 
   it('delivery: barrio desde las coordenadas, tarifa, mínimo, envío gratis y fuera de cobertura', async () => {
@@ -591,7 +597,7 @@ describe('Flikker Commerce — checkout (C3.2, integration)', () => {
     expect(codes(pickupClosed)).toContain('MODE_CLOSED');
     await prisma.commerceStore.update({
       where: { id: ctx.storeId },
-      data: { pickupHours: null },
+      data: { pickupHours: Prisma.DbNull },
     });
 
     // Pausar pedidos por 30 minutos desde el panel.

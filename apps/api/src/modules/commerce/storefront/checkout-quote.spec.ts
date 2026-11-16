@@ -105,6 +105,7 @@ function quote(over: Partial<CheckoutContext> = {}) {
     request: {},
     zoneMatch: null,
     activeOrders: 0,
+    ordersEnabled: false,
     loyaltyOffered: false,
     ...over,
   });
@@ -113,7 +114,7 @@ function quote(over: Partial<CheckoutContext> = {}) {
 const codes = (q: ReturnType<typeof quote>) => q.blockers.map((b) => b.code);
 
 describe('cotización final del checkout', () => {
-  it('compra como invitado con retiro: lista para confirmar, pero sin poder confirmar en C3.2', () => {
+  it('compra como invitado con retiro: lista; confirmar depende del canal', () => {
     const q = quote({
       request: {
         buyer: BUYER,
@@ -123,8 +124,21 @@ describe('cotización final del checkout', () => {
     });
     expect(q.blockers).toEqual([]);
     expect(q.ready).toBe(true);
+    // Tienda pública con el carrito apagado: lista, pero sin poder confirmar.
     expect(q.canPlaceOrder).toBe(false);
     expect(q.placeOrderLabel).toBe('Confirmar pedido · Próximamente');
+    // Vista previa (C3.3): el mismo pedido se puede confirmar como prueba.
+    const preview = quote({
+      ordersEnabled: true,
+      request: {
+        buyer: BUYER,
+        fulfillment: 'PICKUP',
+        paymentMethod: 'CASH_ON_PICKUP',
+      },
+    });
+    expect(preview.canPlaceOrder).toBe(true);
+    expect(preview.placeOrderLabel).toBe('Confirmar pedido de prueba');
+    expect(preview.quoteHash).toBe(q.quoteHash);
     expect(q.totals).toEqual({
       subtotal: '1060.00',
       deliveryFee: '0.00',

@@ -742,16 +742,19 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
       Array.from({ length: 3 }, () => ({ productId: taza.id, quantity: 99 })),
     ).expect(400);
 
-    // Cotizar no escribió nada: stock y versión intactos; no existen tablas de pedidos.
+    // Cotizar no escribió nada: stock y versión intactos; ni pedidos, ni reservas, ni pagos.
     const after = await prisma.commerceProduct.findUniqueOrThrow({
       where: { id: taza.id },
     });
     expect(after.stockQuantity).toBe(before.stockQuantity);
     expect(after.version).toBe(before.version);
-    const tables = await prisma.$queryRaw<{ n: bigint }[]>`
-      SELECT count(*)::bigint AS n FROM information_schema.tables
-      WHERE table_schema = 'public' AND (table_name LIKE 'commerce_order%' OR table_name LIKE 'commerce_payment%')`;
-    expect(Number(tables[0].n)).toBe(0);
+    expect([
+      await prisma.commerceOrder.count({ where: { businessId: ctx.biz } }),
+      await prisma.commerceStockReservation.count({
+        where: { businessId: ctx.biz },
+      }),
+      await prisma.commercePayment.count({ where: { businessId: ctx.biz } }),
+    ]).toEqual([0, 0, 0]);
 
     // Tienda pública: sin publicar = 404 igual que inexistente; publicada,
     // cotiza igual (solo lectura) y sin la marca de demostración.
