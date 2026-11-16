@@ -4379,6 +4379,9 @@ model CommerceStore {
   attentionAlertMinutes    Int     @default(5) @map("attention_alert_minutes")
   /// D1 — El dueño habilita explícitamente a los operadores a confirmar cobros.
   operatorsCanConfirmCash  Boolean @default(false) @map("operators_can_confirm_cash")
+  /// C3.4 — Numeración aparte para los pedidos de prueba de la vista previa:
+  /// nunca consumen números de pedidos reales.
+  nextTestOrderNumber      Int     @default(1) @map("next_test_order_number")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -4842,6 +4845,8 @@ enum CommerceOrderRequestType {
   CANCELLATION
   RETURN
   WITHDRAWAL
+  /// C3.4 — "Hubo un problema con la entrega".
+  DELIVERY_ISSUE
 }
 
 enum CommerceOrderRequestStatus {
@@ -4853,8 +4858,12 @@ enum CommerceOrderRequestStatus {
 
 enum CommerceOutboxStatus {
   PENDING
+  /// Tomado por un worker hasta `locked_until` (si el worker muere, vuelve solo).
+  PROCESSING
   DISPATCHED
   FAILED
+  /// Agotó los reintentos: requiere intervención (dead-letter).
+  DEAD
 }
 
 model CommerceOrder {
@@ -4938,26 +4947,32 @@ model CommerceOrder {
   needsAttention String?             @map("needs_attention")
 
   /// Reservado para pedidos programados (D2). En C3 siempre null.
-  requestedFor      DateTime? @map("requested_for")
-  /// Hash del token del enlace de seguimiento (C3.4). Nunca en claro.
-  trackingTokenHash String?   @unique @map("tracking_token_hash")
-  piiAnonymizedAt   DateTime? @map("pii_anonymized_at")
+  requestedFor           DateTime? @map("requested_for")
+  /// Hash del token del enlace de seguimiento (C3.4). El token se deriva con
+  /// HMAC(secreto del servidor, id + versión): nunca se guarda en claro.
+  trackingTokenHash      String?   @unique @map("tracking_token_hash")
+  /// Rotar el enlace = subir la versión (el anterior deja de valer).
+  trackingTokenVersion   Int       @default(1) @map("tracking_token_version")
+  trackingTokenExpiresAt DateTime? @map("tracking_token_expires_at")
+  piiAnonymizedAt        DateTime? @map("pii_anonymized_at")
 
   /// Bloqueo optimista de las transiciones.
   version   Int      @default(0)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  business     Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  store        CommerceStore              @relation(fields: [storeId], references: [id], onDelete: Cascade)
-  items        CommerceOrderItem[]
-  events       CommerceOrderEvent[]
-  reservations CommerceStockReservation[]
-  payments     CommercePayment[]
-  requests     CommerceOrderRequest[]
-  outbox       CommerceOrderOutbox[]
+  business      Business                   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  store         CommerceStore              @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  items         CommerceOrderItem[]
+  notifications CommerceNotification[]
+  alerts        CommerceStoreAlert[]
+  events        CommerceOrderEvent[]
+  reservations  CommerceStockReservation[]
+  payments      CommercePayment[]
+  requests      CommerceOrderRequest[]
+  outbox        CommerceOrderOutbox[]
 
-  @@unique([storeId, number])
+  @@unique([storeId, test, number])
   @@unique([storeId, idempotencyKey])
   @@index([businessId, status, placedAt])
   @@index([storeId, status, expiresAt])
@@ -5022,23 +5037,29 @@ model CommerceOrderEvent {
 /// cambio de estado. C3.4 (notificaciones) y la fidelización lo consumen.
 /// `dedupe_key` única: un reintento nunca produce un segundo evento.
 model CommerceOrderOutbox {
-  id           String               @id @default(uuid())
-  businessId   String               @map("business_id")
-  orderId      String               @map("order_id")
-  type         String
-  dedupeKey    String               @unique @map("dedupe_key")
+  id            String               @id @default(uuid())
+  businessId    String               @map("business_id")
+  orderId       String               @map("order_id")
+  type          String
+  dedupeKey     String               @unique @map("dedupe_key")
   /// Sin datos personales: ids, montos, estados.
-  payload      Json
-  status       CommerceOutboxStatus @default(PENDING)
-  attempts     Int                  @default(0)
-  availableAt  DateTime             @default(now()) @map("available_at")
-  dispatchedAt DateTime?            @map("dispatched_at")
-  lastError    String?              @map("last_error")
-  createdAt    DateTime             @default(now()) @map("created_at")
+  payload       Json
+  status        CommerceOutboxStatus @default(PENDING)
+  attempts      Int                  @default(0)
+  availableAt   DateTime             @default(now()) @map("available_at")
+  dispatchedAt  DateTime?            @map("dispatched_at")
+  lastError     String?              @map("last_error")
+  /// C3.4 — Arrendamiento del worker que lo procesa (reemplaza locks en memoria).
+  lockedUntil   DateTime?            @map("locked_until")
+  lockedBy      String?              @map("locked_by")
+  /// Veces que alguien lo devolvió a la cola a mano después de DEAD.
+  requeuedCount Int                  @default(0) @map("requeued_count")
+  createdAt     DateTime             @default(now()) @map("created_at")
 
   order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([status, availableAt])
+  @@index([status, lockedUntil])
   @@index([orderId])
   @@map("commerce_order_outbox")
 }
@@ -5138,4 +5159,94 @@ model CommerceOrderRequest {
   @@index([orderId])
   @@index([businessId, status])
   @@map("commerce_order_requests")
+}
+
+// ---------------------------------------------------------------------------
+// Flikker Commerce C3.4 — notificaciones y alertas. Las produce el procesador
+// del outbox (nunca la transición directamente): si la app se reinicia, el
+// evento sigue en el outbox y se procesa después.
+// ---------------------------------------------------------------------------
+
+enum CommerceNotificationChannel {
+  EMAIL
+}
+
+enum CommerceNotificationStatus {
+  PENDING
+  /// Tomada por un worker hasta `locked_until`.
+  SENDING
+  SENT
+  /// Falló; se reintenta en `next_attempt_at`.
+  FAILED
+  /// Agotó los reintentos (dead-letter): queda visible en el panel.
+  DEAD
+  /// No corresponde enviar (pedido de prueba, sin email, canal apagado).
+  SKIPPED
+}
+
+/// Un aviso transaccional al comprador (nunca marketing). Único por evento y
+/// canal: procesar el mismo evento dos veces nunca produce un segundo aviso.
+model CommerceNotification {
+  id                String                      @id @default(uuid())
+  businessId        String                      @map("business_id")
+  orderId           String                      @map("order_id")
+  outboxId          String?                     @map("outbox_id")
+  channel           CommerceNotificationChannel
+  /// ORDER_CONFIRMATION, ORDER_ACCEPTED, … (ver commerce-mail-templates.ts).
+  template          String
+  dedupeKey         String                      @unique @map("dedupe_key")
+  /// SHA-256 del destinatario: nunca el email en claro fuera del pedido.
+  recipientHash     String?                     @map("recipient_hash")
+  status            CommerceNotificationStatus  @default(PENDING)
+  /// Motivo de SKIPPED: TEST_ORDER, NO_EMAIL, CHANNEL_DISABLED.
+  skipReason        String?                     @map("skip_reason")
+  attempts          Int                         @default(0)
+  nextAttemptAt     DateTime                    @default(now()) @map("next_attempt_at")
+  lockedUntil       DateTime?                   @map("locked_until")
+  lockedBy          String?                     @map("locked_by")
+  provider          String?
+  providerMessageId String?                     @map("provider_message_id")
+  /// Clase del error (sin datos personales).
+  errorClass        String?                     @map("error_class")
+  sentAt            DateTime?                   @map("sent_at")
+  createdAt         DateTime                    @default(now()) @map("created_at")
+  updatedAt         DateTime                    @updatedAt @map("updated_at")
+
+  order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([businessId, createdAt])
+  @@index([orderId])
+  @@map("commerce_notifications")
+}
+
+/// Alerta dentro del panel (Commerce → Pedidos). Sin datos personales.
+/// Única por `dedupe_key`: una alerta nunca se repite. `seq` es el cursor del
+/// tiempo real (Last-Event-ID): al reconectar se recupera desde la base.
+model CommerceStoreAlert {
+  id         String    @id @default(uuid())
+  seq        Int       @unique @default(autoincrement())
+  businessId String    @map("business_id")
+  storeId    String    @map("store_id")
+  orderId    String?   @map("order_id")
+  /// NEW_ORDER, ATTENTION_DELAY, EXPIRING_SOON, CANCELLATION_REQUEST,
+  /// RETURN_REQUEST, WITHDRAWAL_REQUEST, DELIVERY_ISSUE, PAYMENT_REVIEW,
+  /// NOTIFICATION_FAILED.
+  kind       String
+  dedupeKey  String    @unique @map("dedupe_key")
+  /// Texto para el comercio (número de pedido, nunca nombre ni teléfono).
+  message    String
+  test       Boolean   @default(false)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  /// Alguien del comercio la vio (leída).
+  readAt     DateTime? @map("read_at")
+  readById   String?   @map("read_by_id")
+  /// El motivo ya se resolvió (pedido aceptado, solicitud respondida, …).
+  handledAt  DateTime? @map("handled_at")
+
+  order CommerceOrder? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, seq])
+  @@index([businessId, handledAt, readAt])
+  @@map("commerce_store_alerts")
 }
