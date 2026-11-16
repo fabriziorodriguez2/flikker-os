@@ -13,6 +13,8 @@ import {
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CommerceMediaService } from '../media/commerce-media.service';
 import { CommerceCatalogService } from '../catalog/commerce-catalog.service';
+import { CommerceDesignService } from '../design/commerce-design.service';
+import { resolveTheme } from '../design/theme-catalog';
 import {
   availabilityOf,
   publicProductWhere,
@@ -90,7 +92,15 @@ export class StorefrontService {
     private readonly prisma: PrismaService,
     private readonly media: CommerceMediaService,
     private readonly catalog: CommerceCatalogService,
+    private readonly designs: CommerceDesignService,
   ) {}
+
+  /** Tema efectivo (con permisos vigentes) y opciones normalizadas. */
+  private async design(store: StoreWithBusiness) {
+    const granted = await this.designs.grantedThemeKeys(store.businessId);
+    const { theme, settings } = resolveTheme(store, granted);
+    return { theme: { key: theme.key, version: theme.version }, settings };
+  }
 
   // ── Resolución de la tienda ──
 
@@ -242,11 +252,27 @@ export class StorefrontService {
     });
 
     const used = new Set(cards.map((c) => c.categoryId));
+    const position = new Map(
+      products
+        .filter((p) => p.featuredPosition !== null)
+        .map((p) => [p.id, p.featuredPosition as number]),
+    );
+    // Solo productos que ya pasaron el filtro público (activos, categoría
+    // visible); los agotados quedan marcados como no disponibles.
+    const featured = cards
+      .filter((c) => position.has(c.id))
+      .sort(
+        (a, b) =>
+          position.get(a.id)! - position.get(b.id)! || a.id.localeCompare(b.id),
+      )
+      .slice(0, 8);
     return {
       mode,
       store: storeView(store, store.business, zones, mode, now),
+      design: await this.design(store),
       categories: categories.filter((c) => used.has(c.id)),
       products: cards,
+      featured,
       preview: mode === 'preview' ? await this.previewInfo(store) : null,
       ordering: { enabled: false },
     };
@@ -324,6 +350,7 @@ export class StorefrontService {
     now = new Date(),
   ): Promise<{
     store: StorefrontData['store'];
+    design: StorefrontData['design'];
     product: StorefrontProductDetail;
     category: { slug: string; name: string } | null;
     preview: StorefrontData['preview'];
@@ -379,6 +406,7 @@ export class StorefrontService {
     const modifierGroups = publicGroups(groups, now);
     return {
       store: storeView(store, store.business, zones, mode, now),
+      design: await this.design(store),
       category,
       preview: mode === 'preview' ? await this.previewInfo(store) : null,
       ordering: { enabled: false },

@@ -29,6 +29,11 @@ import { CommerceCatalogOptionsController } from './catalog/commerce-catalog-opt
 import { CommerceVariantsService } from './catalog/commerce-variants.service';
 import { CommerceModifiersService } from './catalog/commerce-modifiers.service';
 import {
+  CommerceDesignController,
+  PlatformThemesController,
+} from './design/commerce-design.controller';
+import { CommerceDesignService } from './design/commerce-design.service';
+import {
   CATALOG_LIMITS,
   type CatalogLimits,
   catalogLimitsFromEnv,
@@ -47,6 +52,8 @@ import {
     CommerceMediaController,
     CommerceCatalogController,
     CommerceCatalogOptionsController,
+    CommerceDesignController,
+    PlatformThemesController,
     LocalStorageController,
   ],
   providers: [
@@ -83,7 +90,13 @@ import {
     CommerceCatalogService,
     CommerceVariantsService,
     CommerceModifiersService,
+    CommerceDesignService,
   ],
-  exports: [CommerceService, CommerceMediaService, CommerceCatalogService],
+  exports: [
+    CommerceService,
+    CommerceMediaService,
+    CommerceCatalogService,
+    CommerceDesignService,
+  ],
 })
 export class CommerceModule {}

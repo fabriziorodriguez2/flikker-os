@@ -332,7 +332,8 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
       colors: { primary: '#1f6f5c' },
       currency: expect.any(String),
     });
-    const json = JSON.stringify(res.body);
+    // `design.theme.version` es la versión pública del tema (C2.5), no un dato interno.
+    const json = JSON.stringify({ ...res.body, design: undefined });
     for (const internal of [
       'businessId',
       'storeId',

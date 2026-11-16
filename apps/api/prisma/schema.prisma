@@ -722,6 +722,7 @@ model Business {
   commerceProducts              CommerceProduct[]
   commerceVariants              CommerceProductVariant[]
   commerceModifierGroups        CommerceModifierGroup[]
+  commerceThemeGrants           CommerceThemeGrant[]
 }
 
 // ---------------------------------------------------------------------------
@@ -4363,6 +4364,18 @@ model CommerceStore {
   products       CommerceProduct[]
   modifierGroups CommerceModifierGroup[]
 
+  // C2.5 — Diseño de la tienda. Los colores, la portada, el título y la
+  // descripción son los de la identidad (arriba): no se duplican acá.
+  /// Clave del tema en el registro (código de Flikker). "standard" por defecto.
+  themeKey        String    @default("standard") @map("theme_key")
+  /// Versión del tema con la que se guardó el diseño (para migrar opciones).
+  themeVersion    Int       @default(1) @map("theme_version")
+  /// Opciones acotadas y validadas en el backend. Nunca CSS, HTML ni JS.
+  themeSettings   Json?     @map("theme_settings")
+  /// Bloqueo optimista del diseño (cada guardado lo incrementa).
+  designVersion   Int       @default(0) @map("design_version")
+  designUpdatedAt DateTime? @map("design_updated_at")
+
   @@map("commerce_stores")
 }
 
@@ -4545,6 +4558,8 @@ model CommerceProduct {
   /// C2.3: con variantes, el precio y el stock salen de cada variante. El
   /// precio y el stock propios se conservan (vuelven al desactivarlas).
   hasVariants         Boolean                @default(false) @map("has_variants")
+  /// C2.5 — Destacado en la tienda: posición (0..7). Null = no destacado.
+  featuredPosition    Int?                   @map("featured_position")
   position            Int                    @default(0)
   /// Bloqueo optimista: cada cambio lo incrementa.
   version             Int                    @default(0)
@@ -4568,6 +4583,7 @@ model CommerceProduct {
   @@index([businessId])
   @@index([storeId, status, position])
   @@index([categoryId])
+  @@index([storeId, featuredPosition])
   @@map("commerce_products")
 }
 
@@ -4689,4 +4705,22 @@ model CommerceProductModifierGroup {
   @@index([groupId])
   @@index([businessId])
   @@map("commerce_product_modifier_groups")
+}
+
+/// C2.5 — Qué negocios pueden usar un tema a medida (servicio de Flikker).
+/// El tema estándar no necesita permiso. Revocar no borra: deja la fecha.
+model CommerceThemeGrant {
+  id          String    @id @default(uuid())
+  themeKey    String    @map("theme_key")
+  businessId  String    @map("business_id")
+  grantedById String?   @map("granted_by_id")
+  note        String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  revokedAt   DateTime? @map("revoked_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([themeKey, businessId])
+  @@index([businessId])
+  @@map("commerce_theme_grants")
 }

@@ -5,6 +5,7 @@ import type {
   CommerceProductVariant,
 } from '@prisma/client';
 import type { StorefrontImage } from '../media/commerce-media.service';
+import type { ThemeSettings } from '../design/design-rules';
 import { moneyString } from '../catalog/catalog-rules';
 import {
   isAvailableNow,
@@ -141,11 +142,20 @@ export interface StorefrontProductDetail extends Omit<
   modifierGroups: StorefrontModifierGroup[];
 }
 
+/** C2.5 — Tema efectivo y opciones de diseño ya normalizadas. */
+export interface StorefrontDesign {
+  theme: { key: string; version: number };
+  settings: ThemeSettings;
+}
+
 export interface StorefrontData {
   mode: StorefrontMode;
   store: StorefrontStore;
+  design: StorefrontDesign;
   categories: StorefrontCategory[];
   products: StorefrontProductCard[];
+  /** Destacados en su orden, con las mismas reglas públicas (vacío = no hay). */
+  featured: StorefrontProductCard[];
   /** Solo en la vista previa: lo que el público NO va a ver. */
   preview: StorefrontPreviewInfo | null;
   /** Ninguna compra es posible todavía (C3). */
