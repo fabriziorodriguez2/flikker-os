@@ -28,6 +28,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         : 'Internal server error';
 
     const requestId = request.headers['x-request-id'] as string | undefined;
+    const extra =
+      exception instanceof HttpException ? this.resolveExtra(exception) : {};
 
     if (status >= 500) {
       this.logger.error(
@@ -42,8 +44,32 @@ export class HttpExceptionFilter implements ExceptionFilter {
       message,
       timestamp: new Date().toISOString(),
       path: request.url,
+      ...extra,
       ...(requestId && { requestId }),
     });
+  }
+
+  /**
+   * Datos estructurados que el cliente necesita para resolver un conflicto
+   * (p. ej. el pedido con el precio nuevo). Solo dos claves, explícitas:
+   * `code` (texto) y `details` (objeto). Nada más pasa del error al cliente.
+   */
+  private resolveExtra(exception: HttpException): {
+    code?: string;
+    details?: Record<string, unknown>;
+  } {
+    const response = exception.getResponse();
+    if (typeof response !== 'object' || response === null) return {};
+    const r = response as Record<string, unknown>;
+    const details = r['details'];
+    return {
+      ...(typeof r['code'] === 'string' && { code: r['code'] }),
+      ...(details !== null &&
+        typeof details === 'object' &&
+        !Array.isArray(details) && {
+          details: details as Record<string, unknown>,
+        }),
+    };
   }
 
   private resolveMessage(exception: HttpException): string | string[] {

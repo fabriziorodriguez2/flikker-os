@@ -41,9 +41,21 @@ import type { StorefrontImage } from '../media/commerce-media.service';
 
 /** Cotización del carrito con la foto principal de cada línea. */
 export interface StorefrontCartQuote extends Omit<CartQuote, 'lines'> {
-  /** Vista previa del dueño: carrito de demostración, nunca crea pedidos. */
+  /** Vista previa del dueño: carrito de demostración (los pedidos son de prueba). */
   demo: boolean;
   lines: (CartLineQuote & { image: StorefrontImage | null })[];
+}
+
+/** Lectura de la base: el cliente normal o el de una transacción (C3.3). */
+export type DbClient = Prisma.TransactionClient | PrismaService;
+
+export interface CartQuoteOptions {
+  /** Dentro de la transacción del pedido: lee con ese cliente. */
+  client?: DbClient;
+  /** Conserva `snapshot` y `stock` de cada línea (uso interno del pedido). */
+  internal?: boolean;
+  /** Fotos de las líneas (no hacen falta para crear un pedido). */
+  images?: boolean;
 }
 import { isModuleEnabled, isPublished } from '../commerce-status';
 import { normalizeSubdomain, subdomainProblem } from '../subdomain';
@@ -68,13 +80,13 @@ import {
 export const STORE_NOT_AVAILABLE = 'Esta tienda no está disponible.';
 
 /** Un negocio dado de baja o suspendido no tiene tienda pública, esté como esté la tienda. */
-const BUSINESS_OFFLINE: BusinessStatus[] = [
+export const BUSINESS_OFFLINE: BusinessStatus[] = [
   BusinessStatus.INACTIVE,
   BusinessStatus.SUSPENDED,
   BusinessStatus.ARCHIVED,
 ];
 
-const BUSINESS_FIELDS = {
+export const BUSINESS_FIELDS = {
   name: true,
   legalName: true,
   shortBio: true,
@@ -520,7 +532,9 @@ export class StorefrontService {
     store: StoreWithBusiness,
     lines: CartLineInput[],
     mode: StorefrontMode,
+    opts: CartQuoteOptions = {},
   ): Promise<StorefrontCartQuote> {
+    const db = opts.client ?? this.prisma;
     const units = lines.reduce((n, l) => n + l.quantity, 0);
     if (units > CART_MAX_UNITS) {
       throw new BadRequestException(
@@ -531,7 +545,7 @@ export class StorefrontService {
     // Solo productos que el público puede ver EN ESTA tienda: uno de otra
     // tienda, archivado, pausado o de una categoría oculta queda "REMOVED".
     const rows = ids.length
-      ? await this.prisma.commerceProduct.findMany({
+      ? await db.commerceProduct.findMany({
           where: { ...publicProductWhere(store.id), id: { in: ids } },
           include: {
             variants: true,
@@ -563,14 +577,19 @@ export class StorefrontService {
     );
     const currency =
       store.currency ?? store.business.currency ?? rows[0]?.currency ?? 'UYU';
-    const quote = quoteCart(lines, products, currency);
-    const images = await this.media.storefrontImages(
-      store.businessId,
-      CommerceMediaOwnerType.PRODUCT,
-      rows.map((p) => p.id),
-      mode,
-      { firstOnly: true },
-    );
+    const quote = quoteCart(lines, products, currency, new Date(), {
+      internal: opts.internal,
+    });
+    const images =
+      opts.images === false
+        ? new Map<string, StorefrontImage[]>()
+        : await this.media.storefrontImages(
+            store.businessId,
+            CommerceMediaOwnerType.PRODUCT,
+            rows.map((p) => p.id),
+            mode,
+            { firstOnly: true },
+          );
     return {
       ...quote,
       demo: mode === 'preview',

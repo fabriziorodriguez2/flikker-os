@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import {
   quoteSelection,
+  type LineSnapshot,
   type PricingGroup,
   type PricingProduct,
   type PricingVariant,
@@ -51,6 +52,13 @@ export interface CartLineQuote {
   total: string | null;
   currency: string;
   errors: { code: string; message: string }[];
+  /**
+   * Solo uso interno (C3.3, pedido): el `LineSnapshot` completo y el artículo
+   * cuyo stock consume la línea (null = sin control de stock). La API pública
+   * los quita antes de responder.
+   */
+  snapshot?: LineSnapshot;
+  stock?: { productId: string; variantId: string | null } | null;
 }
 
 export interface CartQuote {
@@ -100,6 +108,7 @@ export function quoteCart(
   products: Map<string, CartProduct>,
   currency: string,
   now = new Date(),
+  opts: { internal?: boolean } = {},
 ): CartQuote {
   const quoted: CartLineQuote[] = lines.map((line, index) => {
     const key = line.key ?? String(index);
@@ -167,6 +176,7 @@ export function quoteCart(
       total: q.total,
       currency: q.currency,
       errors,
+      ...(opts.internal ? { snapshot: q.snapshot, stock: null } : {}),
     };
   });
 
@@ -190,6 +200,12 @@ export function quoteCart(
       stock = product.stockQuantity ?? 0;
     }
     if (!stockKey) continue;
+    if (opts.internal) {
+      line.stock = {
+        productId: product.id,
+        variantId: stockKey.startsWith('v:') ? (input.variantId ?? null) : null,
+      };
+    }
     const entry = demand.get(stockKey) ?? { stock, lines: [] };
     entry.lines.push(line);
     demand.set(stockKey, entry);

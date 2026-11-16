@@ -34,6 +34,10 @@ import {
 } from './design/commerce-design.controller';
 import { CommerceDesignService } from './design/commerce-design.service';
 import {
+  ONLINE_PAYMENT_PROVIDER,
+  onlinePaymentProviderFromEnv,
+} from './orders/payment-provider';
+import {
   CATALOG_LIMITS,
   type CatalogLimits,
   catalogLimitsFromEnv,
@@ -91,8 +95,15 @@ import {
     CommerceVariantsService,
     CommerceModifiersService,
     CommerceDesignService,
+    // C3.3 — pago online: solo el simulado, fuera de producción. Null = ninguno.
+    {
+      provide: ONLINE_PAYMENT_PROVIDER,
+      useFactory: () => onlinePaymentProviderFromEnv(process.env),
+    },
   ],
   exports: [
+    ONLINE_PAYMENT_PROVIDER,
+    AuditService,
     CommerceService,
     CommerceSetupService,
     GeocodingService,

@@ -1,14 +1,21 @@
 import {
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CommerceSetupService, zoneAtPoint } from '../commerce-setup.service';
 import { compareZonePrecedence } from '../geo/geometry';
 import { GeocodingService } from '../geo/geocoder';
 import { isPublished } from '../commerce-status';
+import {
+  ONLINE_PAYMENT_PROVIDER,
+  type OnlinePaymentProvider,
+} from '../orders/payment-provider';
+import { ACTIVE_STATUSES } from '../orders/order-state';
 import type { CartLineInput } from './cart-quote';
 import type { CheckoutQuoteDto } from './checkout.dto';
 import {
@@ -20,9 +27,19 @@ import { PUBLIC_CART_ENABLED, type StorefrontMode } from './storefront-views';
 import {
   STORE_NOT_AVAILABLE,
   StorefrontService,
+  type DbClient,
   type StorefrontCartQuote,
   type StoreWithBusiness,
 } from './storefront.service';
+
+export interface CheckoutQuoteOptions {
+  /** Dentro de la transacción del pedido: todo se lee con este cliente. */
+  client?: DbClient;
+  /** Pedidos activos ya contados (dentro de la transacción, con la tienda bloqueada). */
+  activeOrders?: number;
+  /** Conserva el snapshot y el stock de cada línea (para crear el pedido). */
+  internal?: boolean;
+}
 
 /** Búsquedas de dirección por tienda y minuto (cuestan créditos del geocodificador). */
 const ADDRESS_LOOKUPS_PER_MINUTE = 30;
@@ -54,10 +71,11 @@ export interface CheckoutAddressResult {
 /**
  * C3.2 — Checkout: cotización final y búsqueda de dirección. Solo lectura:
  * no crea pedidos, no reserva stock, no cobra y no guarda datos del
- * comprador (ni en la base ni en logs).
+ * comprador (ni en la base ni en logs). C3.3 reutiliza `quote()` dentro de
+ * la transacción del pedido (mismo cálculo, datos leídos en la transacción).
  *
  * Público: apagado mientras `PUBLIC_CART_ENABLED` sea false (404 idéntico
- * al de una tienda inexistente). Vista previa: siempre en modo demostración.
+ * al de una tienda inexistente). Vista previa: pedidos de prueba.
  */
 @Injectable()
 export class StorefrontCheckoutService {
@@ -68,6 +86,9 @@ export class StorefrontCheckoutService {
     private readonly storefront: StorefrontService,
     private readonly setup: CommerceSetupService,
     private readonly geocoding: GeocodingService,
+    @Optional()
+    @Inject(ONLINE_PAYMENT_PROVIDER)
+    private readonly onlinePayments: OnlinePaymentProvider | null = null,
   ) {}
 
   private async publicStore(subdomain: string) {
@@ -94,11 +115,14 @@ export class StorefrontCheckoutService {
     dto: CheckoutQuoteDto,
     mode: StorefrontMode,
     now = new Date(),
+    opts: CheckoutQuoteOptions = {},
   ): Promise<StorefrontCheckoutQuote> {
+    const db = opts.client ?? this.prisma;
     const cart = await this.storefront.cartQuote(
       store,
       dto.lines as CartLineInput[],
       mode,
+      { client: db, internal: opts.internal, images: !opts.internal },
     );
 
     let zoneMatch: CheckoutZoneMatch | null = null;
@@ -106,7 +130,7 @@ export class StorefrontCheckoutService {
     if (dto.fulfillment === 'DELIVERY' && point?.confirmed) {
       // El barrio sale de las coordenadas, nunca de lo que escribió el comprador.
       const zones = (
-        await this.prisma.commerceDeliveryZone.findMany({
+        await db.commerceDeliveryZone.findMany({
           where: { storeId: store.id, archivedAt: null },
         })
       ).sort(compareZonePrecedence);
@@ -118,18 +142,19 @@ export class StorefrontCheckoutService {
       };
     }
 
-    const [settings, benefits] = await Promise.all([
-      this.prisma.retentionSettings.findUnique({
+    const [settings, benefits, activeOrders] = await Promise.all([
+      db.retentionSettings.findUnique({
         where: { businessId: store.businessId },
         select: { rewardGoalsEnabled: true },
       }),
-      this.prisma.benefit.count({
+      db.benefit.count({
         where: {
           businessId: store.businessId,
           active: true,
           isInternalCarrier: false,
         },
       }),
+      opts.activeOrders ?? this.activeOrders(store.id, db),
     ]);
 
     return buildCheckoutQuote({
@@ -145,8 +170,9 @@ export class StorefrontCheckoutService {
         notes: dto.notes,
       },
       zoneMatch,
-      // C3.2 no crea pedidos: no hay pedidos activos que contar.
-      activeOrders: 0,
+      activeOrders,
+      ordersEnabled: mode === 'preview' || PUBLIC_CART_ENABLED,
+      onlinePaymentsAvailable: this.onlinePayments !== null,
       loyaltyOffered: Boolean(settings?.rewardGoalsEnabled) || benefits > 0,
       store: {
         name: store.publicName?.trim() || store.business.name,
@@ -181,6 +207,13 @@ export class StorefrontCheckoutService {
         minOrderAmount: store.minOrderAmount,
         paymentMethods: store.paymentMethods,
       },
+    });
+  }
+
+  /** Pedidos abiertos de la tienda (los de prueba también ocupan capacidad). */
+  activeOrders(storeId: string, db: DbClient = this.prisma) {
+    return db.commerceOrder.count({
+      where: { storeId, status: { in: [...ACTIVE_STATUSES] } },
     });
   }
 

@@ -26,10 +26,10 @@ import {
  * que el servicio ya leyó (carrito cotizado, tienda, zona que cubre el punto)
  * y devuelve todo lo que el comprador tiene que ver antes de confirmar.
  *
- * No escribe nada, no reserva stock y no crea pedidos. C3.3 la vuelve a
- * calcular dentro de la transacción del pedido con los mismos datos y
+ * No escribe nada, no reserva stock y no crea pedidos. El pedido (C3.3) la
+ * vuelve a calcular dentro de su transacción, con los datos leídos ahí, y
  * compara `quoteHash`: si algo cambió, el pedido no se crea y el comprador
- * confirma de nuevo.
+ * confirma de nuevo. Es el ÚNICO cálculo de precios del checkout.
  */
 
 export const CHECKOUT_QUOTE_VERSION = 1;
@@ -92,8 +92,15 @@ export interface CheckoutContext<L = CartQuote['lines'][number]> {
   request: CheckoutRequest;
   /** Solo si el comprador eligió delivery y mandó un punto. */
   zoneMatch: CheckoutZoneMatch | null;
-  /** Pedidos activos (C3.2: siempre 0; C3.3 cuenta los reales). */
+  /** Pedidos activos de la tienda (ocupan capacidad). */
   activeOrders: number;
+  /**
+   * Se pueden confirmar pedidos desde acá: en la vista previa (pedidos de
+   * prueba) sí; en la tienda pública, solo con `PUBLIC_CART_ENABLED`.
+   */
+  ordersEnabled: boolean;
+  /** Hay un proveedor de pago online operativo (C3.3: solo el simulado, fuera de producción). */
+  onlinePaymentsAvailable?: boolean;
   /** El negocio tiene un programa de beneficios: se ofrece Mi Flikker. */
   loyaltyOffered: boolean;
 }
@@ -108,8 +115,8 @@ export type DeliveryStatus =
 export interface CheckoutQuote<L = CartQuote['lines'][number]> {
   version: number;
   demo: boolean;
-  /** Siempre false en C3.2: confirmar llega con el motor de pedidos (C3.3). */
-  canPlaceOrder: false;
+  /** Todo validado y la confirmación habilitada en este canal. */
+  canPlaceOrder: boolean;
   placeOrderLabel: string;
   /** Todo validado: en C3.3, este es el estado que habilita confirmar. */
   ready: boolean;
@@ -145,6 +152,7 @@ export interface CheckoutQuote<L = CartQuote['lines'][number]> {
     status: DeliveryStatus;
     neighborhood: { id: string; name: string } | null;
     zone: {
+      id: string;
       name: string;
       etaMinMinutes: number | null;
       etaMaxMinutes: number | null;
@@ -198,7 +206,7 @@ export function buildCheckoutQuote<L extends CartQuote['lines'][number]>(
     warnings.push({
       code: 'DEMO',
       message:
-        'Modo demostración: así lo verían tus clientes. No se crean pedidos ni se cobra.',
+        'Vista previa: el pedido que confirmes es de prueba. No se cobra ni se le avisa a nadie.',
       step: 'summary',
     });
   }
@@ -330,6 +338,7 @@ export function buildCheckoutQuote<L extends CartQuote['lines'][number]>(
         : null,
       zone: zone
         ? {
+            id: zone.id,
             name: zone.name,
             etaMinMinutes: zone.etaMinMinutes,
             etaMaxMinutes: zone.etaMaxMinutes,
@@ -370,7 +379,9 @@ export function buildCheckoutQuote<L extends CartQuote['lines'][number]>(
 
   // 7. Medio de pago: solo los que el comercio ofrece para ESTA modalidad.
   const config = readPaymentMethods(store.paymentMethods);
-  const options = fulfillment ? paymentOptions(config, fulfillment) : [];
+  const options = fulfillment
+    ? paymentOptions(config, fulfillment, ctx.onlinePaymentsAvailable ?? false)
+    : [];
   const selected = request.paymentMethod ?? null;
   if (fulfillment) {
     if (!options.some((o) => o.selectable)) {
@@ -411,8 +422,12 @@ export function buildCheckoutQuote<L extends CartQuote['lines'][number]>(
   const quote: CheckoutQuote<L> = {
     version: CHECKOUT_QUOTE_VERSION,
     demo: ctx.demo,
-    canPlaceOrder: false,
-    placeOrderLabel: 'Confirmar pedido · Próximamente',
+    canPlaceOrder: ctx.ordersEnabled && blockers.length === 0,
+    placeOrderLabel: !ctx.ordersEnabled
+      ? 'Confirmar pedido · Próximamente'
+      : ctx.demo
+        ? 'Confirmar pedido de prueba'
+        : 'Confirmar pedido',
     ready: blockers.length === 0,
     quotedAt: now.toISOString(),
     quoteHash: '',

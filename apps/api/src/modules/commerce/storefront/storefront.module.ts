@@ -16,5 +16,7 @@ import { StorefrontCheckoutService } from './checkout.service';
   imports: [CommerceModule],
   controllers: [PublicStorefrontController, StorefrontPreviewController],
   providers: [StorefrontService, StorefrontCheckoutService],
+  // C3.3: el motor de pedidos reutiliza la misma cotización.
+  exports: [StorefrontService, StorefrontCheckoutService],
 })
 export class StorefrontModule {}
