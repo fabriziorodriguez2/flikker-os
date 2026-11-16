@@ -852,7 +852,13 @@ export class OrdersService {
           type: 'request_opened',
           actorType: 'BUYER',
           reason: type,
-          metadata: { requestId: request.id, outOfTerm },
+          metadata: {
+            requestId: request.id,
+            requestType: type,
+            receiptNumber: request.receiptNumber,
+            outOfTerm,
+          },
+          dedupeSuffix: request.id,
         },
         now,
       );
@@ -958,9 +964,11 @@ export class OrdersService {
           reason: dto.decision,
           metadata: {
             requestId: request.id,
-            type: request.type,
+            requestType: request.type,
+            receiptNumber: request.receiptNumber,
             legalBasis: dto.legalBasis ?? null,
           },
+          dedupeSuffix: request.id,
         },
         now,
       );

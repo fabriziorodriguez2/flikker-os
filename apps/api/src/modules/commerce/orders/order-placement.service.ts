@@ -7,7 +7,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { isModuleEnabled } from '../commerce-status';
@@ -35,6 +35,11 @@ import { OrderLifecycleService } from './order-lifecycle.service';
 import { ACTIVE_STATUSES, PENDING_STATUSES } from './order-state';
 import { decrementStock, type StockItem } from './order-stock';
 import { IDEMPOTENCY_KEY_PATTERN, type PlaceOrderDto } from './orders.dto';
+import {
+  trackingExpiry,
+  trackingToken,
+  trackingTokenHash,
+} from './tracking-token';
 
 /** Versión de las condiciones comerciales que se muestran al confirmar. */
 export const ORDER_TERMS_VERSION = 'commerce-terms-2026-11-v1';
@@ -57,6 +62,8 @@ export interface PlacedOrder {
   placedAt: string;
   estimatedReadyAt: string | null;
   test: boolean;
+  /** C3.4 — Token del enlace privado de seguimiento (solo viaja en esta respuesta). */
+  trackingToken: string;
 }
 
 export interface PlaceOrderResult {
@@ -264,8 +271,13 @@ export class OrderPlacementService {
     }
 
     // 3. Recalcular todo con el mismo cálculo del checkout.
+    // Capacidad: solo pedidos reales (los de prueba nunca ocupan lugar).
     const activeOrders = await tx.commerceOrder.count({
-      where: { storeId: store.id, status: { in: [...ACTIVE_STATUSES] } },
+      where: {
+        storeId: store.id,
+        test: false,
+        status: { in: [...ACTIVE_STATUSES] },
+      },
     });
     const quote = await this.checkout.quote(store, dto, mode, now, {
       client: tx,
@@ -302,7 +314,10 @@ export class OrderPlacementService {
       a.key.localeCompare(b.key),
     );
     const reserved: StockItem[] = [];
-    for (const item of items) {
+    // C3.4 — Un pedido de prueba (vista previa) NUNCA toca el stock real: la
+    // cotización ya verificó que alcanza, pero no se descuenta ni se reserva.
+    const test = mode === 'preview';
+    for (const item of test ? [] : items) {
       const result = await decrementStock(tx, store.id, item);
       if (result === 'insufficient') {
         throw new ConflictException({
@@ -316,11 +331,18 @@ export class OrderPlacementService {
       if (result === 'ok') reserved.push(item);
     }
 
-    // 6. Número público (fila de la tienda ya bloqueada).
-    const [{ number }] = await tx.$queryRaw<{ number: number }[]>`
-      UPDATE commerce_stores SET next_order_number = next_order_number + 1, updated_at = ${now}
-       WHERE id = ${store.id}
-      RETURNING next_order_number - 1 AS number`;
+    // 6. Número público (fila de la tienda ya bloqueada). Los de prueba
+    // tienen su propia numeración: nunca dejan huecos en la de los reales.
+    const [{ number }] = test
+      ? await tx.$queryRaw<{ number: number }[]>`
+          UPDATE commerce_stores SET next_test_order_number = next_test_order_number + 1, updated_at = ${now}
+           WHERE id = ${store.id}
+          RETURNING next_test_order_number - 1 AS number`
+      : await tx.$queryRaw<{ number: number }[]>`
+          UPDATE commerce_stores SET next_order_number = next_order_number + 1, updated_at = ${now}
+           WHERE id = ${store.id}
+          RETURNING next_order_number - 1 AS number`;
+    const orderId = randomUUID();
 
     const method = quote.payment.selected!;
     const online = method === 'MERCADO_PAGO';
@@ -337,10 +359,14 @@ export class OrderPlacementService {
 
     const order = await tx.commerceOrder.create({
       data: {
+        id: orderId,
         businessId: store.businessId,
         storeId: store.id,
         number: Number(number),
-        test: mode === 'preview',
+        test,
+        trackingTokenHash: trackingTokenHash(trackingToken(orderId, 1)),
+        trackingTokenVersion: 1,
+        trackingTokenExpiresAt: trackingExpiry(now),
         idempotencyKey: key,
         quoteHash: quote.quoteHash,
         status,
@@ -569,6 +595,7 @@ function placedView(order: {
   placedAt: Date;
   estimatedReadyAt: Date | null;
   test: boolean;
+  trackingTokenVersion: number;
 }): PlacedOrder {
   return {
     id: order.id,
@@ -582,6 +609,7 @@ function placedView(order: {
     placedAt: order.placedAt.toISOString(),
     estimatedReadyAt: order.estimatedReadyAt?.toISOString() ?? null,
     test: order.test,
+    trackingToken: trackingToken(order.id, order.trackingTokenVersion),
   };
 }
 

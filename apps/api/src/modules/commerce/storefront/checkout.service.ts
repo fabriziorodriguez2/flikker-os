@@ -210,10 +210,10 @@ export class StorefrontCheckoutService {
     });
   }
 
-  /** Pedidos abiertos de la tienda (los de prueba también ocupan capacidad). */
+  /** Pedidos reales abiertos de la tienda (los de prueba nunca ocupan capacidad). */
   activeOrders(storeId: string, db: DbClient = this.prisma) {
     return db.commerceOrder.count({
-      where: { storeId, status: { in: [...ACTIVE_STATUSES] } },
+      where: { storeId, test: false, status: { in: [...ACTIVE_STATUSES] } },
     });
   }
 

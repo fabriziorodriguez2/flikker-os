@@ -52,8 +52,12 @@ const OUTBOX_TYPES = new Set<OrderEventType>([
   'order_expired',
   'order_attention_required',
   'payment_confirmed',
+  'payment_mismatch',
   'refund_required',
   'refund_completed',
+  // C3.4: las solicitudes del comprador también avisan (comprobante y alerta).
+  'request_opened',
+  'request_decided',
 ]);
 
 export interface OrderRef {
@@ -165,7 +169,13 @@ export async function recordOrderEvent(
     await tx.$executeRaw`
       INSERT INTO commerce_order_outbox (id, business_id, order_id, type, dedupe_key, payload, status, attempts, available_at, created_at)
       VALUES (gen_random_uuid(), ${order.businessId}, ${order.id}, ${input.type}, ${dedupeKey},
-              ${JSON.stringify(outboxPayload(order, input.type, at, { eventId: event.id, reason: input.reason ?? null }))}::jsonb,
+              ${JSON.stringify(
+                outboxPayload(order, input.type, at, {
+                  eventId: event.id,
+                  reason: input.reason ?? null,
+                  meta: input.metadata ?? null,
+                }),
+              )}::jsonb,
               'PENDING', 0, ${at}, ${at})
       ON CONFLICT (dedupe_key) DO NOTHING`;
   }

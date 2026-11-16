@@ -107,3 +107,38 @@ export class UpdateOrderSettingsDto {
   @IsOptional() @IsInt() @Min(1) @Max(60) attentionAlertMinutes?: number;
   @IsOptional() @IsBoolean() operatorsCanConfirmCash?: boolean;
 }
+
+// ── C3.4 — Comprador (seguimiento) y alertas del panel ──
+
+export const BUYER_REQUEST_TYPES = [
+  'CANCELLATION',
+  'RETURN',
+  'WITHDRAWAL',
+  'DELIVERY_ISSUE',
+] as const;
+
+export class BuyerRequestDto {
+  @IsIn(BUYER_REQUEST_TYPES as unknown as string[])
+  type!: (typeof BUYER_REQUEST_TYPES)[number];
+
+  @IsOptional() @IsString() @MaxLength(500) message?: string;
+}
+
+/** Recuperar el enlace o usar el botón de arrepentimiento: número + contacto con que se compró. */
+export class OrderLookupDto {
+  @Type(() => Number) @IsInt() @Min(1) @Max(99_999_999) number!: number;
+  @IsString() @MaxLength(254) contact!: string;
+}
+
+export class WithdrawalFormDto extends OrderLookupDto {
+  @IsOptional() @IsString() @MaxLength(500) message?: string;
+}
+
+export class ReadAlertsDto {
+  @IsOptional() @IsBoolean() all?: boolean;
+
+  @IsOptional()
+  @IsString({ each: true })
+  @Matches(/^[0-9a-f-]{36}$/, { each: true })
+  ids?: string[];
+}

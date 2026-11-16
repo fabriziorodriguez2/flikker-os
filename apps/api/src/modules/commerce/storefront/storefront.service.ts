@@ -157,6 +157,25 @@ export class StorefrontService {
     return store;
   }
 
+  /**
+   * C3.4 — Seguimiento de un pedido: la tienda por subdominio con el módulo
+   * encendido aunque ya no esté publicada (un comprador sigue su pedido
+   * aunque la tienda se pause o despublique). Negocio dado de baja: 404.
+   */
+  async resolveForTracking(subdomainRaw: string): Promise<StoreWithBusiness> {
+    const subdomain = normalizeSubdomain(String(subdomainRaw ?? ''));
+    if (subdomainProblem(subdomain))
+      throw new NotFoundException(STORE_NOT_AVAILABLE);
+    const store = await this.prisma.commerceStore.findUnique({
+      where: { subdomain },
+      include: { business: { select: BUSINESS_FIELDS } },
+    });
+    if (!store || !isModuleEnabled(store.status) || !store.business.isActive) {
+      throw new NotFoundException(STORE_NOT_AVAILABLE);
+    }
+    return store;
+  }
+
   /** Tienda del negocio activo del panel (cualquier estado con el módulo encendido). */
   async resolvePreview(businessId: string): Promise<StoreWithBusiness> {
     const store = await this.prisma.commerceStore.findUnique({
