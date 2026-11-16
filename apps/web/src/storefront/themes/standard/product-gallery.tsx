@@ -17,7 +17,7 @@ export default function ProductGallery({ images, name }: { images: StoreImage[];
     return (
       <div
         aria-hidden="true"
-        className="flex aspect-square w-full items-center justify-center rounded-[28px] bg-[var(--sf-accent-soft)] font-[family-name:var(--sf-font-display)] text-[96px] font-semibold text-[var(--sf-accent-ink)] opacity-50"
+        className="flex aspect-square w-full items-center justify-center rounded-[28px] bg-[var(--sf-accent-soft)] sf-display text-[96px] font-semibold text-[var(--sf-accent-ink)] opacity-50"
       >
         {name.trim().charAt(0).toUpperCase()}
       </div>

@@ -19,7 +19,7 @@ export default function PreviewUnavailable({ failure }: { failure: Failure }) {
   const copy = COPY[failure.reason];
   return (
     <div className="flex min-h-screen flex-1 flex-col items-center justify-center bg-[#fbfaf8] px-6 text-center font-[family-name:var(--sf-font-body)] text-[#1a1714]">
-      <h1 className="font-[family-name:var(--sf-font-display)] text-[26px] font-semibold tracking-[-0.02em]">{copy.title}</h1>
+      <h1 className="sf-display text-[26px] font-semibold tracking-[-0.02em]">{copy.title}</h1>
       <p className="mt-2 max-w-[44ch] text-[15px] text-[#6b645c]">{failure.message ?? copy.text}</p>
       <Link
         href={failure.reason === "unauthenticated" ? "/login" : "/dashboard/commerce"}

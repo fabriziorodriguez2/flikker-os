@@ -52,7 +52,7 @@ export default function SelectionPanel({
         <fieldset>
           <legend className="flex w-full items-baseline justify-between gap-3">
             <span className="text-[15px] font-semibold">{product.variantAxis ?? "Opciones"}</span>
-            <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#8a8279]">Obligatorio</span>
+            <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#6b645c]">Obligatorio</span>
           </legend>
           <div className="mt-3 flex flex-wrap gap-2">
             {product.variants.map((v) => {
@@ -98,7 +98,7 @@ export default function SelectionPanel({
               <span className="text-[15px] font-semibold">{g.name}</span>
               <span
                 className={`shrink-0 text-[12px] font-semibold uppercase tracking-[0.08em] ${
-                  g.required ? "text-[var(--sf-accent-ink)]" : "text-[#8a8279]"
+                  g.required ? "text-[var(--sf-accent-ink)]" : "text-[#6b645c]"
                 }`}
               >
                 {g.required ? `Obligatorio · ${g.rule}` : g.rule}
@@ -165,13 +165,13 @@ export default function SelectionPanel({
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-[#fbfaf8]/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-md lg:static lg:z-auto lg:mt-2 lg:rounded-[22px] lg:border-0 lg:bg-white lg:p-5 lg:ring-1 lg:ring-black/[0.07] lg:backdrop-blur-none">
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 lg:block">
           <div className="min-w-0">
-            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#8a8279]">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#6b645c]">
               {quote?.complete ? "Precio final" : "Precio"}
             </p>
             <p
               aria-live="polite"
               aria-busy={loading}
-              className={`font-[family-name:var(--sf-font-display)] text-[26px] font-semibold tabular-nums tracking-[-0.02em] transition-opacity ${
+              className={`sf-display text-[26px] font-semibold tabular-nums tracking-[-0.02em] transition-opacity ${
                 loading ? "opacity-60" : ""
               }`}
             >

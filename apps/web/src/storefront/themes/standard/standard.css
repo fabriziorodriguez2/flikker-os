@@ -45,3 +45,15 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Las reglas globales de h1–h6 del panel (Syne/Montserrat, sin capa) le ganan
+   a las utilidades de Tailwind: dentro de la tienda manda su tipografía. */
+.sf-root :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--sf-font-body), system-ui, sans-serif;
+  letter-spacing: inherit;
+}
+.sf-root .sf-display,
+.sf-display {
+  font-family: var(--sf-font-display), Georgia, serif;
+  font-optical-sizing: auto;
+}

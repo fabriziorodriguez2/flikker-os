@@ -30,7 +30,7 @@ export function OpenBadge({ store }: { store: StorefrontStore }) {
 function Block({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
   return (
     <section className="min-w-0 rounded-[22px] bg-white p-5 ring-1 ring-black/[0.05] sm:p-6">
-      <h3 className="flex items-center gap-2 text-[13px] font-semibold uppercase tracking-[0.08em] text-[#8a8279]">
+      <h3 className="flex items-center gap-2 text-[13px] font-semibold uppercase tracking-[0.08em] text-[#6b645c]">
         <span aria-hidden="true" className="text-[var(--sf-accent-ink)]">
           {icon}
         </span>
@@ -49,7 +49,7 @@ function HoursTable({ title, hours }: { title?: string; hours: NonNullable<Store
         {hoursRows(hours).map((r) => (
           <div key={r.day} className="contents">
             <dt className="text-[#6b645c]">{r.label}</dt>
-            <dd className={`text-right tabular-nums ${r.text === "Cerrado" ? "text-[#a39a90]" : ""}`}>{r.text}</dd>
+            <dd className={`text-right tabular-nums ${r.text === "Cerrado" ? "text-[#776f66]" : ""}`}>{r.text}</dd>
           </div>
         ))}
       </dl>
@@ -72,7 +72,7 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
     <section aria-labelledby="sobre-el-local" className="mx-auto mt-16 max-w-[1200px] px-4 sm:px-6">
       <h2
         id="sobre-el-local"
-        className="font-[family-name:var(--sf-font-display)] text-[26px] font-semibold tracking-[-0.02em] sm:text-[30px]"
+        className="sf-display text-[26px] font-semibold tracking-[-0.02em] sm:text-[30px]"
       >
         Sobre {store.name}
       </h2>
@@ -98,7 +98,7 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
           <Block icon={<StoreIcon className="h-4 w-4" />} title="Cómo comprar">
             {store.fulfillment.pickup ? (
               <p className="flex gap-2.5">
-                <StoreIcon aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#8a8279]" />
+                <StoreIcon aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#6b645c]" />
                 <span>
                   <strong className="font-semibold">Retiro en el local</strong>
                   {store.fulfillment.prepTimeMinutes ? (
@@ -111,7 +111,7 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
             ) : null}
             {store.fulfillment.delivery ? (
               <div className="flex gap-2.5">
-                <Truck aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#8a8279]" />
+                <Truck aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#6b645c]" />
                 <div className="min-w-0">
                   <strong className="font-semibold">Envío a domicilio</strong>
                   {deliveryFrom ? <span className="block text-[13.5px] text-[#6b645c]">{deliveryFrom}</span> : null}
@@ -143,7 +143,7 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
             ) : null}
             {store.policies.buyerInstructions ? (
               <p className="flex gap-2.5 text-[13.5px] text-[#5e574f]">
-                <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[#8a8279]" />
+                <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[#6b645c]" />
                 <span className="min-w-0 whitespace-pre-line break-words">{store.policies.buyerInstructions}</span>
               </p>
             ) : null}
@@ -154,7 +154,7 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
           <Block icon={<MapPin className="h-4 w-4" />} title="Contacto">
             {address ? (
               <p className="flex gap-2.5">
-                <MapPin aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#8a8279]" />
+                <MapPin aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#6b645c]" />
                 <span className="min-w-0 break-words">
                   {address}
                   {map ? (
@@ -172,7 +172,7 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
             ) : null}
             {store.contact.phone ? (
               <p className="flex gap-2.5">
-                <Phone aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#8a8279]" />
+                <Phone aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#6b645c]" />
                 {tel ? (
                   <a href={tel} className="underline-offset-4 hover:underline">
                     {store.contact.phone}
@@ -184,7 +184,7 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
             ) : null}
             {store.contact.email ? (
               <p className="flex gap-2.5">
-                <Mail aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#8a8279]" />
+                <Mail aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-[#6b645c]" />
                 <a href={`mailto:${store.contact.email}`} className="min-w-0 break-all underline-offset-4 hover:underline">
                   {store.contact.email}
                 </a>

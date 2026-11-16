@@ -10,14 +10,14 @@ export const metadata: Metadata = { robots: { index: false, follow: false }, tit
 export default function StoreNotFound() {
   return (
     <div className="flex min-h-screen flex-1 flex-col items-center justify-center bg-[#fbfaf8] px-6 text-center font-[family-name:var(--sf-font-body)] text-[#1a1714]">
-      <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[#8a8279]">404</p>
-      <h1 className="mt-3 font-[family-name:var(--sf-font-display)] text-[30px] font-semibold tracking-[-0.02em]">
+      <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[#6b645c]">404</p>
+      <h1 className="mt-3 sf-display text-[30px] font-semibold tracking-[-0.02em]">
         Esto no está disponible
       </h1>
       <p className="mt-2 max-w-[42ch] text-[15px] leading-relaxed text-[#6b645c]">
         La tienda o el producto que buscás no existe o todavía no está publicado.
       </p>
-      <PoweredByFlikker className="mt-10 text-[12px] text-[#8a8279]" />
+      <PoweredByFlikker className="mt-10 text-[12px] text-[#6b645c]" />
     </div>
   );
 }

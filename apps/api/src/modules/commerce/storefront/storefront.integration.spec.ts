@@ -320,7 +320,7 @@ describe('Flikker Commerce — tienda pública y vista previa (C2.4, integration
     await product(b, { name: 'De la otra tienda' });
 
     const res = await pub(`/${a.subdomain}`).expect(200);
-    expect(res.headers['cache-control']).toContain('public');
+    expect(res.headers['cache-control']).toBe('public, no-cache');
     const names = res.body.products.map((p: Body) => p.name).sort();
     expect(names).toEqual(['Latte', 'Suelto']);
     expect(res.body.categories.map((c: Body) => c.name)).toEqual(['Cafés']);

@@ -32,7 +32,7 @@ function EmptyCatalog({ name, preview }: { name: string; preview: boolean }) {
   return (
     <section className="mx-auto mt-12 max-w-[1200px] px-4 sm:px-6">
       <div className="rounded-[28px] border border-dashed border-black/[0.12] bg-white px-6 py-16 text-center">
-        <p className="font-[family-name:var(--sf-font-display)] text-[24px] font-semibold tracking-[-0.01em]">
+        <p className="sf-display text-[24px] font-semibold tracking-[-0.01em]">
           {preview ? "Tu catálogo todavía está vacío" : "Muy pronto, nuevos productos"}
         </p>
         <p className="mx-auto mt-2 max-w-[44ch] text-[14.5px] leading-relaxed text-[#6b645c]">
@@ -69,7 +69,7 @@ export default function StoreHome({ data, links }: HomeProps) {
             className="shadow-[0_10px_30px_-12px_rgba(0,0,0,0.35)] ring-4 ring-[#fbfaf8] sm:h-[104px] sm:w-[104px]"
           />
           <div className="min-w-0">
-            <h1 className="font-[family-name:var(--sf-font-display)] text-[clamp(2rem,6vw,3.4rem)] font-semibold leading-[1.02] tracking-[-0.03em] [text-wrap:balance]">
+            <h1 className="sf-display text-[clamp(2rem,6vw,3.4rem)] font-semibold leading-[1.02] tracking-[-0.03em] [text-wrap:balance]">
               {store.name}
             </h1>
             {store.description ? (

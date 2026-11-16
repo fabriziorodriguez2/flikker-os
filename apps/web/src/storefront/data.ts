@@ -2,7 +2,7 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { getEffectiveApiContext, getSession } from "@/lib/auth";
 import type { StorefrontData, StorefrontProductData } from "./contract";
-import { isStoreSubdomain } from "./host";
+import { hostConfigFromEnv, isStoreSubdomain, resolveStoreHost } from "./host";
 
 /**
  * Datos de la tienda, SOLO en el servidor. Los temas no llaman a la API: la
@@ -24,13 +24,18 @@ export function proxyKeyHeaders(): Record<string, string> {
 
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;
 
-/** Revalida cada minuto: un cambio del dueño se ve enseguida sin pegarle a la API en cada visita. */
-const PUBLIC_REVALIDATE_SECONDS = 60;
-
+/**
+ * Sin caché de datos de Next, a propósito. Con revalidación por tiempo, una
+ * tienda despublicada (o un producto pausado) se seguía mostrando hasta
+ * revalidar: se verificó en local. Cuando exista la publicación (C3), cada
+ * cambio de estado o de catálogo tiene que llamar a `revalidateTag(tag)` y
+ * recién ahí se puede volver a cachear. La etiqueta ya queda puesta.
+ */
 async function publicGet<T>(path: string, tag: string): Promise<T | null> {
   const res = await fetch(`${API_URL}${path}`, {
     headers: proxyKeyHeaders(),
-    next: { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [tag] },
+    cache: "no-store",
+    next: { tags: [tag] },
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Tienda no disponible (${res.status})`);
@@ -55,7 +60,27 @@ export const getPublicProduct = cache(
 /** ¿Esta request llegó por el host propio de la tienda (`{sub}.flikker.uy`)? */
 export async function isOnStoreHost(subdomain: string): Promise<boolean> {
   const h = await headers();
-  return h.get(STORE_HOST_HEADER) === subdomain;
+  return storeHostFromHeaders((name) => h.get(name), subdomain, process.env.NODE_ENV);
+}
+
+/**
+ * Marcador del proxy (lo único que vale en producción). Solo en desarrollo,
+ * `next dev` trata `{sub}.localhost` como otro origen y reenvía el pedido por
+ * HTTP, perdiendo el marcador: ahí se acepta el `x-forwarded-host` que pone
+ * el propio Next. Solo cambia cómo se arman los links, nunca el tenant (que
+ * sale de la ruta y lo valida la API).
+ */
+export function storeHostFromHeaders(
+  get: (name: string) => string | null,
+  subdomain: string,
+  nodeEnv: string | undefined,
+): boolean {
+  if (get(STORE_HOST_HEADER) === subdomain) return true;
+  if (nodeEnv === "production") return false;
+  const devConfig = { ...hostConfigFromEnv(process.env), allowLocalhost: true };
+  const forwarded = resolveStoreHost(get("x-forwarded-host"), devConfig);
+  const direct = resolveStoreHost(get("host"), devConfig);
+  return direct.kind === "none" && forwarded.kind === "store" && forwarded.subdomain === subdomain;
 }
 
 export type PreviewResult<T> =

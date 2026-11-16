@@ -31,7 +31,7 @@ export default function ProductView({ data, links }: ProductProps) {
           </div>
 
           <div className="min-w-0">
-            <h1 className="font-[family-name:var(--sf-font-display)] text-[clamp(1.9rem,4.4vw,2.8rem)] font-semibold leading-[1.05] tracking-[-0.025em] [text-wrap:balance]">
+            <h1 className="sf-display text-[clamp(1.9rem,4.4vw,2.8rem)] font-semibold leading-[1.05] tracking-[-0.025em] [text-wrap:balance]">
               {product.name}
             </h1>
             <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -39,7 +39,7 @@ export default function ProductView({ data, links }: ProductProps) {
                 {product.hasVariants && product.priceTo ? `Desde ${formatMoney(product.price, product.currency)}` : priceLabel(product)}
               </span>
               {product.compareAtPrice ? (
-                <span className="text-[16px] tabular-nums text-[#a39a90] line-through">
+                <span className="text-[16px] tabular-nums text-[#776f66] line-through">
                   {formatMoney(product.compareAtPrice, product.currency)}
                 </span>
               ) : null}

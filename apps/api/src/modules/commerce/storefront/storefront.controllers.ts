@@ -25,9 +25,11 @@ import { QuoteDto } from '../catalog/catalog.dto';
 import { StorefrontService } from './storefront.service';
 import { StorefrontThrottlerGuard } from './storefront-throttler.guard';
 
-/** Caché corta para lecturas públicas: un cambio del dueño se ve en ~1 minuto. */
-const PUBLIC_CACHE =
-  'public, max-age=30, s-maxage=60, stale-while-revalidate=300';
+/**
+ * Sin caché compartida todavía: despublicar o pausar tiene que verse al
+ * instante. Con la publicación (C3) se invalida por evento y se puede cachear.
+ */
+const PUBLIC_CACHE = 'public, no-cache';
 
 /**
  * Tienda pública (C2.4). Sin sesión: la tienda sale del subdominio validado

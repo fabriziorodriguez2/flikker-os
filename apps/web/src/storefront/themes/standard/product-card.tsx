@@ -34,7 +34,7 @@ export default function ProductCard({
           ) : (
             <span
               aria-hidden="true"
-              className="flex h-full w-full items-center justify-center font-[family-name:var(--sf-font-display)] text-[42px] font-semibold text-[var(--sf-accent-ink)] opacity-40"
+              className="flex h-full w-full items-center justify-center sf-display text-[42px] font-semibold text-[var(--sf-accent-ink)] opacity-40"
             >
               {product.name.trim().charAt(0).toUpperCase()}
             </span>
@@ -61,12 +61,12 @@ export default function ProductCard({
               {product.hasVariants && product.priceTo ? `Desde ${formatMoney(product.price, product.currency)}` : priceLabel(product)}
             </span>
             {product.compareAtPrice ? (
-              <span className="text-[13px] tabular-nums text-[#a39a90] line-through">
+              <span className="text-[13px] tabular-nums text-[#776f66] line-through">
                 {formatMoney(product.compareAtPrice, product.currency)}
               </span>
             ) : null}
             {product.customizable && product.available ? (
-              <span className="text-[12px] text-[#8a8279]">· Con opciones</span>
+              <span className="text-[12px] text-[#6b645c]">· Con opciones</span>
             ) : null}
           </div>
         </div>

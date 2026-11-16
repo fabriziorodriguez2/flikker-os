@@ -62,7 +62,7 @@ export default function CatalogBrowser({
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           <label className="relative flex min-w-0 items-center md:w-72 md:shrink-0">
             <span className="sr-only">Buscar productos</span>
-            <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#8a8279]" />
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#6b645c]" />
             <input
               type="search"
               value={query}
@@ -115,7 +115,7 @@ export default function CatalogBrowser({
 
       {filtered.length === 0 ? (
         <div className="py-20 text-center">
-          <p className="font-[family-name:var(--sf-font-display)] text-[22px] font-semibold">No encontramos productos</p>
+          <p className="sf-display text-[22px] font-semibold">No encontramos productos</p>
           <p className="mt-2 text-[14.5px] text-[#6b645c]">
             {searching ? `Nada coincide con “${query.trim()}”.` : "Esta categoría todavía no tiene productos."}
           </p>
@@ -137,11 +137,11 @@ export default function CatalogBrowser({
               <div className="flex items-baseline justify-between gap-4">
                 <h3
                   id={`cat-${s.slug}`}
-                  className="font-[family-name:var(--sf-font-display)] text-[24px] font-semibold tracking-[-0.02em] sm:text-[28px]"
+                  className="sf-display text-[24px] font-semibold tracking-[-0.02em] sm:text-[28px]"
                 >
                   {s.name}
                 </h3>
-                <span className="shrink-0 text-[13px] tabular-nums text-[#8a8279]">{s.products.length}</span>
+                <span className="shrink-0 text-[13px] tabular-nums text-[#6b645c]">{s.products.length}</span>
               </div>
               {s.description ? <p className="mt-1 max-w-[62ch] text-[14.5px] text-[#6b645c]">{s.description}</p> : null}
               <ul className="mt-5 grid grid-cols-2 gap-x-3 gap-y-7 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4">

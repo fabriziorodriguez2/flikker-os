@@ -28,7 +28,7 @@ export function StoreLogo({
       ) : (
         <span
           aria-hidden="true"
-          className="flex h-full w-full items-center justify-center bg-[var(--sf-accent)] font-[family-name:var(--sf-font-display)] font-semibold text-[var(--sf-on-accent)]"
+          className="flex h-full w-full items-center justify-center bg-[var(--sf-accent)] sf-display font-semibold text-[var(--sf-on-accent)]"
           style={{ fontSize: size * 0.38 }}
         >
           {initials(store.name)}
@@ -97,7 +97,7 @@ export default function StoreShell({
             className="flex min-w-0 items-center gap-3 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)] focus-visible:ring-offset-2"
           >
             <StoreLogo store={store} links={links} size={38} />
-            <span className="truncate font-[family-name:var(--sf-font-display)] text-[17px] font-semibold tracking-[-0.01em]">
+            <span className="truncate sf-display text-[17px] font-semibold tracking-[-0.01em]">
               {store.name}
             </span>
           </Link>
@@ -112,7 +112,7 @@ export default function StoreShell({
           <p>
             © {new Date().getFullYear()} {store.name}
           </p>
-          <PoweredByFlikker className="text-[12px] text-[#8a8279]" />
+          <PoweredByFlikker className="text-[12px] text-[#6b645c]" />
         </div>
       </footer>
     </div>

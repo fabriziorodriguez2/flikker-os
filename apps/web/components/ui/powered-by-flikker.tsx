@@ -21,6 +21,8 @@ export default function PoweredByFlikker({ className }: PoweredByFlikkerProps) {
   return (
     <span
       className={`inline-flex items-center gap-1.5 ${className ?? ""}`}
+      // `role="img"`: un aria-label en un <span> sin rol no se anuncia (axe: aria-prohibited-attr).
+      role="img"
       aria-label="Powered by Flikker"
     >
       <span aria-hidden="true" className="text-[0.95em]">
