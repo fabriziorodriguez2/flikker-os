@@ -20,11 +20,25 @@ import {
   ShoppingBag,
   Store,
   Undo2,
+  Link2,
 } from "lucide-react";
 import Button from "@/components/ui/button";
 import Switch from "@/components/ui/switch";
 import { useRole } from "@/app/(panel)/role-context";
-import { commerceRequest } from "../configurar/setup-api";
+import { commerceRequest, COMMERCE_API } from "../configurar/setup-api";
+import AlertsCenter, { LiveStatus } from "./alerts-center";
+import {
+  loadPlayed,
+  loadSoundPreference,
+  mergeAlerts,
+  savePlayed,
+  saveSoundPreference,
+  shouldPlay,
+  unseenOrderIds,
+  type AlertsList,
+  type OrderAlert,
+} from "./alerts-model";
+import { playChime, useOrderEvents } from "./use-order-events";
 import {
   actOnOrder,
   confirmCash,
@@ -62,7 +76,9 @@ import {
   type Tone,
 } from "./orders-model";
 
+/** Respaldo por consulta: cada 15 s sin tiempo real; cada 60 s con él. */
 const POLL_MS = 15_000;
+const POLL_LIVE_MS = 60_000;
 
 const TONE: Record<Tone, string> = {
   accent: "border-[color:var(--panel-accent)]/30 bg-[color:var(--panel-accent-soft)] text-[color:var(--panel-accent)]",
@@ -327,7 +343,19 @@ function RequestCard({ detail, request, onDone }: { detail: OrderDetail; request
 
 // ── Tarjeta de la bandeja ─────────────────────────────────────────────────
 
-export function OrderCard({ order, serverTime, selected, onOpen }: { order: OrderSummary; serverTime: string; selected: boolean; onOpen: () => void }) {
+export function OrderCard({
+  order,
+  serverTime,
+  selected,
+  onOpen,
+  unseen = false,
+}: {
+  order: OrderSummary;
+  serverTime: string;
+  selected: boolean;
+  onOpen: () => void;
+  unseen?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -344,7 +372,11 @@ export function OrderCard({ order, serverTime, selected, onOpen }: { order: Orde
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="flex items-center gap-2">
+            {unseen ? (
+              <span className="inline-flex h-2.5 w-2.5 rounded-full bg-[color:var(--panel-danger-text)]" aria-hidden="true" />
+            ) : null}
             <span className="text-lg font-bold tabular-nums text-[color:var(--panel-text)]">#{order.number}</span>
+            {unseen ? <span className="sr-only">(aviso sin ver)</span> : null}
             {order.test ? (
               <Chip tone="neutral">
                 <FlaskConical className="h-3 w-3" aria-hidden="true" />
@@ -716,6 +748,7 @@ export function OrderDetailView({
           <p>Flikker no mueve dinero: registrá la devolución solo si ya se la hiciste al comprador ({m(detail.totals.total)}).</p>
         </Dialog>
       ) : null}
+      {role !== "VIEWER" ? <TrackingLink orderId={detail.id} /> : null}
       {role === "VIEWER" ? <p className="text-xs text-[color:var(--panel-text-muted)]">Tu rol puede ver los pedidos, pero no cambiarlos.</p> : null}
     </article>
   );
@@ -788,6 +821,142 @@ function PauseControl({ settings, canManage, onChanged }: { settings: OrderSetti
       ) : null}
     </div>
   );
+}
+
+/**
+ * Enlace de seguimiento para reenviarle al comprador. Generarlo invalida el
+ * anterior (el enlace es la llave del pedido): se muestra una sola vez.
+ */
+function TrackingLink({ orderId }: { orderId: string }) {
+  const [link, setLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  return (
+    <section className="grid gap-2 border-t border-[color:var(--panel-border)] pt-4">
+      <h3 className="text-sm font-semibold text-[color:var(--panel-text)]">Seguimiento del comprador</h3>
+      {link ? (
+        <>
+          <p className="break-all rounded-[var(--panel-radius-control)] bg-[color:var(--panel-surface-subtle)] px-3 py-2 font-mono text-xs text-[color:var(--panel-text)]">{link}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(link);
+                  setCopied(true);
+                } catch {
+                  setCopied(false);
+                }
+              }}
+            >
+              {copied ? "Copiado" : "Copiar enlace"}
+            </Button>
+            <a href={link} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center text-xs font-semibold text-[color:var(--panel-accent)] hover:underline">
+              Abrir
+            </a>
+          </div>
+          <p className="text-xs text-[color:var(--panel-text-muted)]">El enlace anterior dejó de funcionar. Compartilo solo con el comprador.</p>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-[color:var(--panel-text-muted)]">Si el comprador perdió su enlace, generá uno nuevo y mandáselo. El anterior deja de funcionar.</p>
+          <div>
+            <Button
+              size="sm"
+              leadingIcon={<Link2 className="h-3.5 w-3.5" />}
+              loading={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  const res = await fetch(`${COMMERCE_API}/orders/${orderId}/tracking-link`, { method: "POST", cache: "no-store" });
+                  if (!res.ok) throw new Error();
+                  const data = (await res.json()) as { url: string };
+                  setLink(data.url.startsWith("/") ? `${window.location.origin}${data.url}` : data.url);
+                } catch {
+                  setError("No pudimos generar el enlace.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Generar enlace nuevo
+            </Button>
+          </div>
+          {error ? <p role="alert" className="text-xs text-[color:var(--panel-danger-text)]">{error}</p> : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+interface OpsSnapshot {
+  outbox: { pending: number; processing: number; dead: number; reprocessed: number; oldestPendingSeconds: number; lagging: boolean };
+  notifications24h: { sent: number; failed: number; dead: number; skipped: number; pending: number };
+  orders: { needingIntervention: number; expired24h: number; waitingAcceptance: number };
+  alertsOpen: number;
+}
+
+/** Salud de los avisos (dueño y administradores). */
+function OpsCard() {
+  const [ops, setOps] = useState<OpsSnapshot | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`${COMMERCE_API}/orders/ops`, { cache: "no-store", signal: controller.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<OpsSnapshot>) : null))
+      .then(setOps)
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+  if (!ops) return null;
+  const rows: [string, string | number][] = [
+    ["Eventos esperando", ops.outbox.pending + ops.outbox.processing],
+    ["Avisos enviados (24 h)", ops.notifications24h.sent],
+    ["Avisos fallidos (24 h)", ops.notifications24h.failed + ops.notifications24h.dead],
+    ["Avisos no enviados a propósito (24 h)", ops.notifications24h.skipped],
+    ["Pedidos que necesitan intervención", ops.orders.needingIntervention],
+    ["Vencidos (24 h)", ops.orders.expired24h],
+  ];
+  return (
+    <section className="grid gap-2 rounded-[var(--panel-radius-card)] border border-[color:var(--panel-border)] bg-[color:var(--panel-surface)] p-4">
+      <h2 className="text-sm font-semibold text-[color:var(--panel-text)]">Estado de los avisos</h2>
+      {ops.outbox.lagging || ops.outbox.dead ? (
+        <Alert tone="warning">
+          {ops.outbox.lagging ? `Los avisos vienen atrasados (${Math.round(ops.outbox.oldestPendingSeconds / 60)} min). ` : ""}
+          {ops.outbox.dead ? `${ops.outbox.dead} eventos necesitan revisión de Flikker.` : ""}
+        </Alert>
+      ) : (
+        <p className="text-xs text-[color:var(--panel-success-text)]">Los avisos están al día.</p>
+      )}
+      <dl className="grid gap-1 text-sm sm:grid-cols-2">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt className="text-[color:var(--panel-text-secondary)]">{label}</dt>
+            <dd className="font-semibold tabular-nums text-[color:var(--panel-text)]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-xs text-[color:var(--panel-text-muted)]">En esta etapa ningún email sale de verdad: se simulan.</p>
+    </section>
+  );
+}
+
+async function fetchAlerts(signal: AbortSignal): Promise<AlertsList | null> {
+  try {
+    const res = await fetch(`${COMMERCE_API}/orders/alerts`, { cache: "no-store", signal });
+    return res.ok ? ((await res.json()) as AlertsList) : null;
+  } catch {
+    return null; // el respaldo vuelve a intentar
+  }
+}
+
+function postRead(ids: string[] | "all") {
+  return fetch(`${COMMERCE_API}/orders/alerts/read`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(ids === "all" ? { all: true } : { ids }),
+  }).catch(() => undefined);
 }
 
 function SettingsPanel({ settings, onSaved }: { settings: OrderSettings; onSaved: (s: OrderSettings) => void }) {
@@ -886,6 +1055,70 @@ export default function OrdersClient() {
   const [showSettings, setShowSettings] = useState(false);
   const [tick, setTick] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const [alerts, setAlerts] = useState<AlertsList>({ alerts: [], unread: 0, open: 0, lastSeq: 0 });
+  const [soundOn, setSoundOn] = useState(false);
+  const [toast, setToast] = useState<OrderAlert | null>(null);
+  const audio = useRef<AudioContext | null>(null);
+  // Lo que ya sonó en esta pestaña (sobrevive a recargas de la misma sesión).
+  const [played] = useState(() => loadPlayed());
+  // El sonido arranca apagado: se activa expresamente (los navegadores exigen un clic).
+  const [soundHint] = useState(() => loadSoundPreference());
+
+  const onAlert = useCallback(
+    (alert: OrderAlert) => {
+      setAlerts((prev) => {
+        const merged = mergeAlerts(prev.alerts, [alert]);
+        return { ...prev, alerts: merged, unread: merged.filter((a) => a.state === "NEW").length };
+      });
+      if (alert.state === "NEW") setToast(alert);
+      if (shouldPlay(alert, played, soundOn && audio.current !== null)) {
+        playChime(audio.current);
+      }
+      // Una alerta nunca suena dos veces (reconexión, respaldo o recarga de la pestaña).
+      played.add(alert.id);
+      savePlayed(played);
+      setTick((t) => t + 1);
+    },
+    [soundOn, played],
+  );
+
+  const stream = useOrderEvents({
+    onAlert,
+    onOrdersChanged: () => setTick((t) => t + 1),
+    onReconnect: () => {
+      // Al reconectar se recupera el estado desde la base (bandeja y avisos).
+      setTick((t) => t + 1);
+    },
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAlerts(controller.signal).then((data) => {
+      if (data) setAlerts(data);
+    });
+    return () => controller.abort();
+  }, [tick]);
+
+  const toggleSound = () => {
+    const next = !soundOn;
+    if (next && !audio.current) {
+      try {
+        audio.current = new AudioContext();
+      } catch {
+        audio.current = null;
+      }
+    }
+    if (next) {
+      void audio.current?.resume();
+      playChime(audio.current);
+    }
+    setSoundOn(next);
+    saveSoundPreference(next);
+  };
+
+  const markRead = useCallback((ids: string[] | "all") => {
+    void postRead(ids).then(() => setTick((t) => t + 1));
+  }, []);
 
   const select = useCallback(
     (id: string | null) => {
@@ -928,7 +1161,7 @@ export default function OrdersClient() {
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") setTick((t) => t + 1);
-    }, POLL_MS);
+    }, stream === "live" ? POLL_LIVE_MS : POLL_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") setTick((t) => t + 1);
     };
@@ -937,9 +1170,17 @@ export default function OrdersClient() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [stream]);
+
+  // Abrir un pedido marca como vistos sus avisos.
+  useEffect(() => {
+    if (!selectedId) return;
+    const ids = alerts.alerts.filter((a) => a.orderId === selectedId && a.state === "NEW").map((a) => a.id);
+    if (ids.length) markRead(ids);
+  }, [selectedId, alerts.alerts, markRead]);
 
   const refresh = () => setTick((t) => t + 1);
+  const unseen = unseenOrderIds(alerts.alerts);
   const current = detail && detail.id === selectedId ? detail : null;
   const counts = list?.counts;
   const serverTime = list?.serverTime ?? new Date().toISOString();
@@ -961,9 +1202,23 @@ export default function OrdersClient() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[color:var(--panel-text)]">Pedidos</h1>
-          <p className="text-sm text-[color:var(--panel-text-muted)]">Se actualiza solo cada 15 segundos.</p>
+          <div className="mt-1">
+            <LiveStatus status={stream} />
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <AlertsCenter
+            alerts={alerts.alerts}
+            unread={alerts.unread}
+            soundOn={soundOn}
+            onToggleSound={toggleSound}
+            soundHint={soundHint}
+            onMarkAllRead={() => markRead("all")}
+            onOpenOrder={(a) => {
+              if (a.state === "NEW") markRead([a.id]);
+              if (a.orderId) select(a.orderId);
+            }}
+          />
           {list ? <PauseControl settings={list.settings} canManage={canManage} onChanged={refresh} /> : null}
           <Button size="sm" variant="ghost" onClick={refresh} leadingIcon={<RefreshCw className="h-3.5 w-3.5" />}>
             Actualizar
@@ -977,10 +1232,33 @@ export default function OrdersClient() {
       </div>
 
       {showSettings && list ? (
-        <SettingsPanel
-          settings={list.settings}
-          onSaved={(settings) => setList((l) => (l ? { ...l, settings } : l))}
-        />
+        <>
+          <SettingsPanel settings={list.settings} onSaved={(settings) => setList((l) => (l ? { ...l, settings } : l))} />
+          <OpsCard />
+        </>
+      ) : null}
+      {toast ? (
+        <div role="status" aria-live="assertive" className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--panel-radius-card)] border border-[color:var(--panel-accent)] bg-[color:var(--panel-accent-soft)] px-4 py-3">
+          <p className="text-sm font-semibold text-[color:var(--panel-text)]">{toast.message}</p>
+          <div className="flex gap-2">
+            {toast.orderId ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  select(toast.orderId);
+                  markRead([toast.id]);
+                  setToast(null);
+                }}
+              >
+                Ver pedido
+              </Button>
+            ) : null}
+            <Button size="sm" variant="ghost" onClick={() => setToast(null)}>
+              Cerrar
+            </Button>
+          </div>
+        </div>
       ) : null}
       {counts?.attention ? (
         <Alert tone="danger">
@@ -1084,7 +1362,7 @@ export default function OrdersClient() {
           <ul className="grid gap-2" aria-label="Lista de pedidos">
             {list?.orders.map((o) => (
               <li key={o.id}>
-                <OrderCard order={o} serverTime={serverTime} selected={o.id === selectedId} onOpen={() => select(o.id)} />
+                <OrderCard order={o} serverTime={serverTime} selected={o.id === selectedId} unseen={unseen.has(o.id)} onOpen={() => select(o.id)} />
               </li>
             ))}
           </ul>
