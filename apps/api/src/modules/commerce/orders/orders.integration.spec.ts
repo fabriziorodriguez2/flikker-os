@@ -1335,6 +1335,15 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       .set('idempotency-key', key())
       .send({ lines: [], acceptedQuoteHash: 'a'.repeat(64) })
       .expect(404);
+    // Con un cuerpo inválido también 404 (no 400): no delata que la ruta existe.
+    await http()
+      .post(`/public/stores/pub${s.slice(0, 6)}/checkout/place`)
+      .send({ total: '1' })
+      .expect(404);
+    await http()
+      .post('/public/stores/no-existe/checkout/quote')
+      .send({ x: 1 })
+      .expect(404);
   });
 
   it('límite de pedidos pendientes por celular (canal público) y trampa para bots', async () => {

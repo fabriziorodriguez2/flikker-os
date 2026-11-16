@@ -22,6 +22,7 @@ import { TenantGuard } from '../../../common/guards/tenant.guard';
 import type { AuthenticatedRequest } from '../../../common/types/request.types';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
 import { StorefrontThrottlerGuard } from '../storefront/storefront-throttler.guard';
+import { PublicCartEnabledGuard } from '../storefront/public-cart.guard';
 import { OrderPlacementService } from './order-placement.service';
 import {
   ListOrdersQuery,
@@ -178,6 +179,7 @@ export class PublicOrdersController {
   constructor(private readonly placement: OrderPlacementService) {}
 
   @Post(':subdomain/checkout/place')
+  @UseGuards(PublicCartEnabledGuard)
   @HttpCode(201)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Header('Cache-Control', 'no-store')

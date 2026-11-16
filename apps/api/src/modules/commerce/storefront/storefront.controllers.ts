@@ -27,6 +27,7 @@ import { CheckoutAddressDto, CheckoutQuoteDto } from './checkout.dto';
 import { StorefrontCheckoutService } from './checkout.service';
 import { StorefrontService } from './storefront.service';
 import { StorefrontThrottlerGuard } from './storefront-throttler.guard';
+import { PublicCartEnabledGuard } from './public-cart.guard';
 
 /**
  * Sin caché compartida todavía: despublicar o pausar tiene que verse al
@@ -90,6 +91,7 @@ export class PublicStorefrontController {
    * esté apagado (404). Solo lectura: no crea pedidos, no reserva ni cobra.
    */
   @Post(':subdomain/checkout/quote')
+  @UseGuards(PublicCartEnabledGuard)
   @HttpCode(200)
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Header('Cache-Control', 'no-store')
@@ -102,6 +104,7 @@ export class PublicStorefrontController {
 
   /** C3.2 — Búsqueda de la dirección de entrega (cuesta créditos: tope bajo). */
   @Post(':subdomain/checkout/address')
+  @UseGuards(PublicCartEnabledGuard)
   @HttpCode(200)
   @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Header('Cache-Control', 'no-store')
