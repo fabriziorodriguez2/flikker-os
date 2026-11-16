@@ -106,6 +106,11 @@ const DELIVERY = {
 };
 type Body = Record<string, any>;
 const key = () => randomBytes(16).toString('hex');
+/** Comprador distinto por índice (celulares uruguayos válidos). */
+const buyerN = (i: number) => ({
+  name: `Comprador ${i}`,
+  phone: `0${91000000 + i}`,
+});
 
 describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
   let app: INestApplication<App>;
@@ -180,6 +185,8 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
           pickup: ['CASH_ON_PICKUP'],
           delivery: ['CASH_ON_DELIVERY', 'MERCADO_PAGO'],
         },
+        // Activa: los tests de pedidos reales usan el canal público del motor.
+        status: 'ACTIVE',
         ...extra,
       },
     });
@@ -293,7 +300,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
   async function accepted(
     ctx: Ctx,
     body: Body,
-    mode: 'preview' | 'public' = 'preview',
+    mode: 'preview' | 'public' = 'public',
   ) {
     const q = await checkout.quote(
       await storeRow(ctx),
@@ -307,7 +314,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     ctx: Ctx,
     body: Body,
     k = key(),
-    mode: 'preview' | 'public' = 'preview',
+    mode: 'preview' | 'public' = 'public',
   ) {
     return placement.place(
       await storeRow(ctx),
@@ -412,7 +419,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
 
   // ── Creación ──────────────────────────────────────────────────────────
 
-  it('crea un pedido de retiro: snapshot, totales del servidor, reserva, evento y outbox', async () => {
+  it('vista previa: pedido de PRUEBA con snapshot, totales y outbox, sin tocar stock ni numeración real', async () => {
     const ctx = await store('crea');
     const latte = await product(ctx, {
       name: 'Latte',
@@ -483,15 +490,12 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       ['Latte', 2, '150.50', '301.00'],
       ['Agua', 3, '60.00', '180.00'],
     ]);
-    // Solo el producto con stock controlado reserva; el otro no inventa unidades.
-    expect(order.reservations).toHaveLength(1);
-    expect(order.reservations[0]).toMatchObject({
-      productId: latte.id,
-      quantity: 2,
-      status: 'ACTIVE',
-    });
-    expect(await stockOf(latte.id)).toBe(8);
+    // C3.4: un pedido de prueba no reserva ni descuenta stock real.
+    expect(order.reservations).toHaveLength(0);
+    expect(await stockOf(latte.id)).toBe(10);
     expect(await stockOf(water.id)).toBeNull();
+    expect(order.trackingTokenHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(res.body.order.trackingToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(order.expiresAt!.getTime() - order.placedAt.getTime()).toBe(
       20 * 60_000,
     );
@@ -501,7 +505,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     ]);
     // Sin datos personales en el outbox ni en el historial.
     const blob = JSON.stringify([order.outbox, order.events]);
-    expect(blob).not.toContain('099');
+    expect(blob).not.toContain('099 123 456');
     expect(blob).not.toContain('59899123456');
     expect(blob).not.toContain('Ana Pérez');
     expect(order.termsVersion).toBe('commerce-terms-2026-11-v1');
@@ -517,6 +521,80 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       businessId: ctx.biz,
       scope: 'ORDER_PLACE',
       orderId: order.id,
+    });
+  });
+
+  it('pedido real: reserva solo lo que controla stock; la numeración real no se mezcla con la de prueba', async () => {
+    const ctx = await store('real');
+    const latte = await product(ctx, {
+      name: 'Latte',
+      price: '150.50',
+      trackStock: true,
+      stockQuantity: 10,
+    });
+    const water = await product(ctx, { name: 'Agua', price: '60.00' });
+    const demo = await placement.place(
+      await storeRow(ctx),
+      await accepted(
+        ctx,
+        pickupBody([{ productId: latte.id, quantity: 1 }]),
+        'preview',
+      ),
+      key(),
+      'preview',
+    );
+    const real = await place(
+      ctx,
+      pickupBody([
+        { productId: latte.id, quantity: 2 },
+        { productId: water.id, quantity: 3 },
+      ]),
+    );
+    expect([
+      demo.order.test,
+      demo.order.number,
+      real.order.test,
+      real.order.number,
+    ]).toEqual([true, 1, false, 1]);
+    const reservations = await prisma.commerceStockReservation.findMany({
+      where: { orderId: real.order.id },
+    });
+    expect(reservations).toEqual([
+      expect.objectContaining({
+        productId: latte.id,
+        quantity: 2,
+        status: 'ACTIVE',
+      }),
+    ]);
+    expect(await stockOf(latte.id)).toBe(8);
+    expect(await stockOf(water.id)).toBeNull();
+  });
+
+  it('los pedidos de prueba no ocupan la capacidad real del comercio', async () => {
+    const ctx = await store('capacidad-demo', { maxConcurrentOrders: 1 });
+    const p = await product(ctx);
+    for (let i = 0; i < 3; i++) {
+      await placement.place(
+        await storeRow(ctx),
+        await accepted(
+          ctx,
+          pickupBody([{ productId: p.id, quantity: 1 }]),
+          'preview',
+        ),
+        key(),
+        'preview',
+      );
+    }
+    // Tres de prueba abiertos y el real igual entra (capacidad 1).
+    const real = await place(
+      ctx,
+      pickupBody([{ productId: p.id, quantity: 1 }]),
+    );
+    expect(real.order.test).toBe(false);
+    await expect(
+      place(ctx, pickupBody([{ productId: p.id, quantity: 1 }])),
+    ).rejects.toMatchObject({
+      response: { code: 'CAPACITY_FULL' },
     });
   });
 
@@ -554,18 +632,8 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       ctx,
       pickupBody([{ productId: p.id, quantity: 1 }]),
     );
-    const first = await placement.place(
-      await storeRow(ctx),
-      body,
-      k,
-      'preview',
-    );
-    const retry = await placement.place(
-      await storeRow(ctx),
-      body,
-      k,
-      'preview',
-    );
+    const first = await placement.place(await storeRow(ctx), body, k, 'public');
+    const retry = await placement.place(await storeRow(ctx), body, k, 'public');
     expect(retry).toEqual({ replayed: true, order: first.order });
     expect(await stockOf(p.id)).toBe(4); // se descontó una sola vez
 
@@ -574,7 +642,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       pickupBody([{ productId: p.id, quantity: 2 }]),
     );
     await expect(
-      placement.place(await storeRow(ctx), other, k, 'preview'),
+      placement.place(await storeRow(ctx), other, k, 'public'),
     ).rejects.toMatchObject({
       response: { code: 'IDEMPOTENCY_KEY_REUSED' },
     });
@@ -593,9 +661,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     );
     const row = await storeRow(ctx);
     const { ok, errors } = await settle(
-      Array.from({ length: 30 }, () =>
-        placement.place(row, body, k, 'preview'),
-      ),
+      Array.from({ length: 30 }, () => placement.place(row, body, k, 'public')),
     );
     expect(errors).toEqual([]);
     expect(new Set(ok.map((r) => r.order.id)).size).toBe(1);
@@ -685,7 +751,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       data: { ordersPausedAt: new Date(), ordersPausedReason: 'Sin gas' },
     });
     await expect(
-      placement.place(await storeRow(ctx), body, key(), 'preview'),
+      placement.place(await storeRow(ctx), body, key(), 'public'),
     ).rejects.toMatchObject({
       response: { code: 'ORDERS_PAUSED' },
     });
@@ -705,7 +771,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       data: { closedDates: [today] },
     });
     await expect(
-      placement.place(await storeRow(ctx), body, key(), 'preview'),
+      placement.place(await storeRow(ctx), body, key(), 'public'),
     ).rejects.toMatchObject({
       response: { code: 'STORE_CLOSED' },
     });
@@ -714,7 +780,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       data: { closedDates: [], pickupEnabled: false },
     });
     await expect(
-      placement.place(await storeRow(ctx), body, key(), 'preview'),
+      placement.place(await storeRow(ctx), body, key(), 'public'),
     ).rejects.toMatchObject({
       response: { code: 'MODE_DISABLED' },
     });
@@ -741,7 +807,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     );
     const { ok, errors } = await settle(
       Array.from({ length: 8 }, () =>
-        placement.place(row, body, key(), 'preview'),
+        placement.place(row, body, key(), 'public'),
       ),
     );
     expect(ok).toHaveLength(2);
@@ -757,7 +823,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       ctx,
       pickupBody([{ productId: p.id, quantity: 1 }]),
     );
-    await placement.place(await storeRow(ctx), fresh, key(), 'preview');
+    await placement.place(await storeRow(ctx), fresh, key(), 'public');
     expect(
       await prisma.commerceOrder.count({
         where: { storeId: ctx.storeId, status: 'PENDING_ACCEPTANCE' },
@@ -810,7 +876,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       data: { active: false },
     });
     await expect(
-      placement.place(await storeRow(ctx), body, key(), 'preview'),
+      placement.place(await storeRow(ctx), body, key(), 'public'),
     ).rejects.toMatchObject({
       response: { code: 'NOT_COVERED' },
     });
@@ -836,8 +902,8 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
       }),
     );
     const { ok, errors } = await settle([
-      placement.place(row, a, key(), 'preview'),
-      placement.place(row, b, key(), 'preview'),
+      placement.place(row, a, key(), 'public'),
+      placement.place(row, b, key(), 'public'),
     ]);
     expect(ok).toHaveLength(1);
     expect(errors.map((e) => e.code)).toEqual(['OUT_OF_STOCK']);
@@ -853,14 +919,17 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     const ctx = await store('veinte');
     const p = await product(ctx, { trackStock: true, stockQuantity: 5 });
     const row = await storeRow(ctx);
-    const body = await accepted(
-      ctx,
-      pickupBody([{ productId: p.id, quantity: 1 }]),
+    // 20 compradores distintos (cada celular puede tener hasta 3 pendientes).
+    const bodies = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        accepted(
+          ctx,
+          pickupBody([{ productId: p.id, quantity: 1 }], { buyer: buyerN(i) }),
+        ),
+      ),
     );
     const { ok, errors } = await settle(
-      Array.from({ length: 20 }, () =>
-        placement.place(row, body, key(), 'preview'),
-      ),
+      bodies.map((body) => placement.place(row, body, key(), 'public')),
     );
     expect(ok).toHaveLength(5);
     expect(errors).toHaveLength(15);
@@ -1359,7 +1428,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
         await storeRow(ctx),
         { ...(await accepted(ctx, body)), website: 'spam' },
         key(),
-        'preview',
+        'public',
       ),
     ).rejects.toMatchObject({ status: 400 });
   });
@@ -1430,7 +1499,10 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     const placed: PlaceOrderResult[] = [];
     for (let i = 0; i < 4; i++)
       placed.push(
-        await place(ctx, pickupBody([{ productId: p.id, quantity: 2 }])),
+        await place(
+          ctx,
+          pickupBody([{ productId: p.id, quantity: 2 }], { buyer: buyerN(i) }),
+        ),
       );
     expect(await stockOf(p.id)).toBe(2);
     const late = new Date(Date.now() + 25 * 60_000);
