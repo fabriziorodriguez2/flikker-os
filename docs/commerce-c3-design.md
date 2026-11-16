@@ -1,0 +1,747 @@
+# Flikker Commerce — C3: carrito, checkout y pedidos (diseño técnico)
+
+Estado: **diseño para revisión. No hay nada de C3 implementado.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
+
+Principios que guían todo el diseño:
+
+1. **El servidor decide.** El navegador solo dice qué se quiere comprar. Precios, envío, disponibilidad, horarios y cobertura los calcula siempre el backend, y lo hace de nuevo al confirmar.
+2. **Un pedido es un documento histórico.** Guarda una copia (snapshot) de lo que se vendió. Si mañana el dueño cambia un precio o borra una opción, el pedido no cambia.
+3. **Estado del pedido y estado del pago son dos cosas.** Preparar y entregar es operación; cobrar y devolver es dinero. Ninguna acción operativa toca el dinero sin decirlo.
+4. **Repetir no duplica.** Reintentos, doble clic, webhooks repetidos y jobs que corren dos veces nunca crean otro pedido, otra reserva, otra notificación ni otra recompensa.
+5. **Nada queda colgado.** Toda reserva y todo pedido pendiente tiene vencimiento, y un proceso periódico lo libera aunque falle todo lo demás.
+
+---
+
+## 0. Pendientes de C2 resueltos antes de C3
+
+### Las 2 fotos que no se publicaron (de 12)
+
+**Causa:** las dos son de "Hamburguesa clásica", un producto **archivado** en la base demo. La regla de publicación las rechazó a propósito: era lo correcto, no una falla.
+
+Revisarlo mostró tres huecos reales, ya corregidos (commit `1a703c3`):
+
+| Problema | Riesgo | Corrección |
+|---|---|---|
+| Publicar copia las 4 versiones de una foto, una por una. Si el almacenamiento fallaba en la 3.ª, quedaban 2 archivos públicos sin registro. | Archivos expuestos para siempre: la limpieza no los veía. | Antes de copiar se guarda una marca `public_sync_pending_at`. Si algo falla se deshace lo copiado; si tampoco se puede, la reconciliación horaria lo borra. `publishedAt`, lo que usa la tienda, recién se escribe con las 4 copiadas. |
+| Pausar o archivar un producto, u ocultar su categoría, no retiraba sus fotos del bucket público. | La foto de un producto que ya no se vende seguía accesible por su URL. | El catálogo retira en el acto las fotos que dejaron de poder ser públicas, y el job horario lo repite para todos los negocios. Nunca publica nada por su cuenta. |
+| La regla de fotos de producto no miraba la categoría. | Diferente de la tienda pública. | Usa `publicProductWhere`, la misma regla que la tienda. |
+
+Además, despublicar primero deja de referenciar la foto y después borra los archivos. Si el proveedor falla, la tienda igual deja de mostrarla.
+
+Migración aditiva `20261216090000_commerce_media_public_sync`, aplicada solo en las bases locales.
+
+### Aviso de cambios sin guardar al navegar dentro del panel
+
+Commit `26231ed`. El hook `useUnsavedChangesGuard` intercepta los clics en enlaces internos (menú lateral, pestañas, enlaces de la página) y pregunta "¿Salir sin guardar?". También mantiene el aviso del navegador al cerrar o recargar la pestaña. Lo usan Diseño y el editor de producto.
+
+Lo verifiqué con Playwright:
+- sin cambios, navega directo;
+- con cambios, frena tanto el submenú como el menú lateral;
+- Cancelar conserva el cambio;
+- "Salir sin guardar" navega.
+
+**Límite conocido:** el botón Atrás del navegador no muestra el aviso, porque Next no ofrece cómo bloquear esa navegación sin trucos frágiles sobre el historial.
+
+---
+
+## 1. Qué se reutiliza (inventario del código actual)
+
+| Necesidad de C3 | Ya existe | Dónde |
+|---|---|---|
+| Precio de un producto con variante y adicionales | `quoteSelection()` valida la selección, calcula el total exacto (Decimal, sin floats) y devuelve `LineSnapshot` | `commerce/catalog/pricing.ts` |
+| Productos vendibles | `publicProductWhere`, `isAvailableNow`, `availabilityOf` | `catalog/catalog-rules.ts`, `pricing.ts` |
+| Cobertura de delivery por barrio | `checkCoverage(point, orderAmount)` y `resolveAddressCoverage()`, que nunca adivinan: piden confirmar el pin si la dirección es aproximada | `commerce-setup.service.ts` |
+| Costo de envío, mínimo por zona y envío gratis | `deliveryQuote(zone, amount)` | ídem |
+| Abierto ahora, fechas cerradas, zona horaria | `openNow()`, `orderHours`, `pickupHours`, `deliveryHours`, `closedDates` | `storefront-views.ts`, `CommerceStore` |
+| Parámetros operativos | `prepTimeMinutes`, `minOrderAmount`, `maxConcurrentOrders`, `cancellationPolicy`, `scheduledOrdersEnabled`, `paymentIntent` (cargados en C1, sin uso todavía) | `CommerceStore` |
+| Tienda pública y API pública | `StorefrontModule`, `StorefrontThrottlerGuard`, resolución por subdominio | `commerce/storefront` |
+| Permisos del panel | `JwtGuard`, `TenantGuard`, `CheckinV2Guard`, `RolesGuard`; roles `OWNER`, `ADMIN`, `OPERATOR`, `VIEWER` | `auth`, `memberships` |
+| Cliente del negocio e identidad global | `Customer` (por negocio), `FlikkerAccount` (global, verificado por OTP), sesión de Mi Flikker | `flikker-account` |
+| Consentimientos | `CustomerConsentEvent` (registro de solo agregar, con versión del texto) | `policy/consent.service.ts` |
+| Mensajería sin duplicados | `MessagingService.send({ idempotencyKey })` y `MessageDeliveryAttempt` | `jobs/messaging` |
+| Email transaccional | `EmailService` (Resend) y el sistema de diseño de emails | `jobs/email*.ts` |
+| "Procesar una sola vez" | `DomainEventClaimService.claimOnce(type, id)`, con índice único | `domain-events` |
+| Jobs periódicos | BullMQ con repeat (ej. `MediaCleanupScheduler`); sin Redis no se programan | `jobs/` |
+| Webhooks de Mercado Pago | Verificación de firma `x-signature` (hoy, para suscripciones) | `webhooks/mercado-pago-webhook-security.ts` |
+| Auditoría | `AuditService.log()` | `common/services` |
+
+**Lo que no existe y hay que crear:**
+- carrito;
+- pedidos;
+- reservas de stock;
+- pagos de compras (los de Mercado Pago de hoy son de la suscripción a Flikker);
+- notificaciones del pedido;
+- tiempo real en el panel.
+
+---
+
+## 2. Arquitectura propuesta
+
+```mermaid
+flowchart LR
+  subgraph Web["apps/web"]
+    SF["Tienda {sub}.flikker.uy<br/>carrito (localStorage) · checkout · seguimiento"]
+    PN["Panel → Commerce → Pedidos"]
+  end
+  subgraph API["apps/api · NestJS"]
+    PUB["StorefrontModule (público)<br/>cart/quote · checkout/preview · checkout/place · track"]
+    ORD["CommerceOrdersModule<br/>OrderService · OrderStateMachine · StockReservations"]
+    PAY["CommercePaymentsModule<br/>PaymentProvider: Simulated (C3) · MercadoPago (C4)"]
+    NOT["CommerceOrderNotifier<br/>outbox → panel (SSE) · email · WhatsApp opcional · push"]
+    REC["Reconciliación (cada minuto)<br/>vencimientos · pagos · invariantes"]
+    CAT["Catálogo y precios (C2)<br/>quoteSelection · cobertura · horarios"]
+  end
+  DB[("PostgreSQL")]
+  SF --> PUB --> ORD
+  PN --> ORD
+  ORD --> CAT
+  ORD --> PAY
+  ORD --> NOT
+  REC --> ORD
+  REC --> PAY
+  ORD --> DB
+```
+
+- **`CommerceOrdersModule`** (nuevo, dentro de `commerce/orders`):
+  - Servicios: `OrderPlacementService` (crea pedidos), `OrderTransitionService` (cambios de estado), `StockReservationService` y `OrderQueryService` (panel y seguimiento).
+  - `order-state-machine.ts` es una tabla pura de transiciones, sin acceso a la base, que se prueba sola.
+- **`CommercePaymentsModule`**: la interfaz `PaymentProvider`; en C3, solo el proveedor simulado.
+- **Rutas públicas** dentro de `StorefrontModule`, con el mismo limitador por IP y la misma resolución por subdominio de C2.4.
+- **Rutas del panel** en `commerce/orders`:
+  - operación: `JwtGuard + TenantGuard + CheckinV2Guard + RolesGuard`;
+  - acciones sensibles: limitadas por rol (ver §4.4).
+- **El carrito no existe en la base** (ver §3.1).
+
+---
+
+## 3. Flujo de compra
+
+### 3.1 Carrito (C3.1)
+
+**Dónde vive:** en el navegador (`localStorage`), con una clave por tienda (`flk-cart:{subdominio}`).
+
+**Por qué no en la base:**
+- un carrito abandonado no cuesta nada ni ensucia datos;
+- no hay escrituras anónimas que se puedan abusar;
+- no reserva stock: reservar al agregar al carrito es la causa clásica de reservas eternas.
+
+**Qué guarda cada línea:** `{ lineKey, productId, variantId, optionIds[], quantity, seenUnitPrice, seenName, addedAt }`.
+- `lineKey` es un hash de producto + variante + adicionales ordenados. Agregar la misma combinación suma cantidad, no crea otra línea.
+- `seenUnitPrice` y `seenName` **solo** sirven para avisar "el precio cambió"; nunca se usan para cobrar.
+
+**Validación:** `POST /public/stores/{sub}/cart/quote` recibe las líneas y responde por cada una:
+- el resultado de `quoteSelection()`: `ok`, errores con código, precio unitario, total y nombre actual;
+- el subtotal del carrito;
+- la moneda.
+
+No escribe nada. Se llama al abrir la tienda, al abrir el carrito y en cada cambio, con un debounce de 300 ms.
+
+**Lo que ve el comprador:**
+- precio unitario, adicionales elegidos, cantidad (−/+), subtotal por línea y total;
+- **cambios detectados**:
+  - "El precio de *Latte* cambió de $ 150 a $ 170";
+  - "*Medialuna* se agotó. Quitala para seguir";
+  - "La opción *Leche de almendras* ya no está disponible. Elegí otra" (lleva al detalle del producto con la selección precargada);
+  - "Este producto ya no se vende" (si fue archivado o pausado).
+- Una línea con error bloquea el checkout hasta que se corrige o se quita.
+
+**Límites:** hasta 30 líneas, cantidad 1–99 por línea (como ya valida `quoteSelection`) y 200 unidades en total.
+
+**Recargar** conserva el carrito. Se descarta solo:
+- si la tienda deja de existir;
+- si pasaron 14 días sin tocarlo;
+- después de un pedido confirmado.
+
+En la UI, el `SelectionPanel` de C2.4 ya tiene el lugar del botón (`onAdd`). C3.1 lo conecta. El carrito es un panel lateral en escritorio y una hoja inferior en el celular, con el total siempre visible.
+
+### 3.2 Checkout (C3.2)
+
+Es una sola página con secciones que se completan en orden; no es un asistente de varias pantallas.
+
+1. **Tus datos** (obligatorios):
+   - nombre;
+   - celular (E.164, Uruguay por defecto);
+   - email **opcional**: si no se da, las novedades llegan solo por la página de seguimiento y, si corresponde, por WhatsApp.
+2. **Cómo lo recibís:**
+   - retiro y/o delivery, según lo que tenga activo el comercio y su horario para cada modalidad;
+   - si una modalidad está cerrada ahora, se explica: "El delivery abre a las 19:00".
+3. **Dirección** (solo delivery). Reutiliza `resolveAddressCoverage`:
+   - dirección exacta y coherente con el barrio oficial → barrio, zona, costo y demora estimada;
+   - aproximada, esquina o barrio dudoso → mapa para confirmar el pin (`NEEDS_CONFIRMATION`); nunca se adivina;
+   - fuera de cobertura → "No llegamos a *Carrasco*", con la opción de cambiar a retiro.
+   - Se pide además: apartamento o referencia (opcional, hasta 120 caracteres) e indicaciones para el repartidor (opcional).
+4. **Cuándo:** "Lo antes posible" en C3. Los pedidos programados quedan fuera del primer corte (decisión D2).
+5. **Pago:**
+   - en C3, solo los medios habilitados para pruebas (ver §7);
+   - el texto dice qué pasa en cada caso ("Pagás online ahora" o "Pagás al retirar").
+6. **Notas para el comercio:** opcional, hasta 500 caracteres. Se muestran al comercio como texto plano.
+7. **Resumen:** líneas, subtotal, envío (calculado por el servidor), total y tiempo estimado.
+8. **Consentimientos**, separados del pedido:
+   - el pedido solo necesita los datos de contacto para gestionarse; eso se informa en una línea, no en una casilla;
+   - una casilla **desmarcada por defecto**: "Quiero recibir novedades y promociones de *Café La Esquina* por WhatsApp" (y otra igual para email si se dio un email). Si se marca, se registra un `CustomerConsentEvent GRANTED` con fuente `COMMERCE_CHECKOUT` y la versión del texto;
+   - no marcarla no cambia nada del pedido.
+9. **Mi Flikker (opcional):**
+   - un recuadro arriba: "¿Tenés Mi Flikker? Iniciá sesión y esta compra suma a tus beneficios en *Café La Esquina* (sellos, puntos o premios, según su programa)";
+   - el texto del beneficio sale del programa real del negocio; si no tiene programa, el recuadro no aparece;
+   - iniciar sesión precarga nombre y celular;
+   - comprar como invitado está siempre disponible y es igual de visible.
+
+**Validación del servidor:** `POST /public/stores/{sub}/checkout/preview` recalcula todo y no escribe nada:
+- líneas;
+- modalidad;
+- horario;
+- cobertura y envío;
+- mínimos (de la tienda y de la zona);
+- capacidad (`maxConcurrentOrders`).
+
+Devuelve el total y un `quoteHash` (resumen de precios y envío). El botón "Confirmar pedido" usa ese preview.
+
+### 3.3 Confirmación del pedido
+
+`POST /public/stores/{sub}/checkout/place` lleva el encabezado `Idempotency-Key`: un UUID que el navegador genera una vez por intento de compra y guarda en `sessionStorage`.
+
+Los pasos, en este orden:
+
+1. **Idempotencia:**
+   - si ya existe un pedido con `(storeId, idempotencyKey)` y el mismo contenido, se devuelve ese pedido: un reintento o un doble clic nunca crea otro;
+   - misma clave con otro contenido → 409.
+2. **Límites:** por IP, por celular (máximo 3 pedidos pendientes a la vez) y un honeypot contra bots.
+3. **Transacción** (`READ COMMITTED` con escrituras condicionales; ver §5):
+   1. Tienda `ACTIVE`, recibiendo pedidos (no pausada) y negocio operativo.
+   2. Abierta ahora para esa modalidad (`openNow` con `closedDates` y zona horaria).
+   3. Cada línea pasa por `quoteSelection()` con los datos **leídos dentro de la transacción**.
+   4. Cobertura y envío recalculados con el punto confirmado: es geometría pura, no se vuelve a llamar al geocodificador.
+   5. Mínimo de compra y capacidad.
+   6. **Precio:** si el total recalculado no coincide con el del preview (`quoteHash`), no se crea el pedido. Se responde `409 PRICE_CHANGED` con el preview nuevo, y el comprador ve qué cambió y confirma de nuevo.
+   7. **Stock:** reserva atómica de cada línea con stock controlado. Si una falla, se revierte todo → `409 OUT_OF_STOCK` indicando qué línea.
+   8. Número público: `UPDATE commerce_stores SET next_order_number = next_order_number + 1 … RETURNING`, que queda bloqueado por fila dentro de la transacción.
+   9. Se crean el pedido, sus líneas (snapshot), sus reservas, el evento `PLACED` y las notificaciones en el outbox.
+4. **Respuesta:** número público y enlace privado de seguimiento. Si el pago es online, también la instrucción de pago.
+
+**Errores durante el checkout:** cualquier falla antes del commit no deja nada: ni pedido ni reserva. Una falla después del commit (por ejemplo, se corta la conexión) se resuelve reintentando con la misma `Idempotency-Key`, que devuelve el mismo pedido.
+
+---
+
+## 4. Motor de pedidos (C3.3)
+
+### 4.1 Modelo de datos
+
+Todo es nuevo y aditivo. Los nombres de tabla van en `snake_case`, como el resto. Los importes son `Decimal(12,2)` y siempre viajan como texto.
+
+**`CommerceStore` (columnas nuevas):**
+
+| Columna | Para qué |
+|---|---|
+| `next_order_number Int @default(1)` | Número público por tienda (#1, #2, …): legible, pero **nunca sirve para buscar un pedido** desde afuera |
+| `orders_paused_until DateTime?`, `orders_paused_reason String?` | "Pausar pedidos" por un rato o hasta reabrir. La tienda se sigue viendo, con "No estamos tomando pedidos ahora" |
+| `acceptance_timeout_minutes Int @default(20)` | Cuánto puede esperar un pedido sin respuesta antes de vencer (decisión D3) |
+| `attention_alert_minutes Int @default(5)` | A partir de cuándo alertar por un pedido sin atender |
+
+**`CommerceOrder`:**
+
+| Campo | Notas |
+|---|---|
+| `id` (uuid), `business_id`, `store_id` | Toda consulta va por `{ id, businessId }` |
+| `number Int` | `@@unique([storeId, number])` |
+| `tracking_token_hash` | SHA-256 de un token aleatorio de 32 bytes (base64url). El token solo viaja en el enlace del comprador; nunca se guarda en claro |
+| `idempotency_key`, `request_hash` | `@@unique([storeId, idempotencyKey])` |
+| `status OrderStatus`, `payment_status PaymentStatus`, `payment_method` | Ver §4.3 |
+| `fulfillment` (`PICKUP` \| `DELIVERY`) | |
+| `customer_id?`, `flikker_account_id?` | Solo si compró con sesión de Mi Flikker (ver §8). Un invitado queda en null |
+| `buyer_name`, `buyer_phone_e164`, `buyer_email?` | Datos para gestionar el pedido (personales; ver §9) |
+| `delivery_address Json?` | Snapshot: texto, apartamento o referencia, lat/lng confirmados, barrio (id y nombre), zona (id, nombre, costo y demora en ese momento) |
+| `buyer_notes?` | Hasta 500 caracteres |
+| `currency`, `subtotal`, `delivery_fee`, `discount_total` (0 en C3), `total` | Calculados por el servidor |
+| `pricing_version Int` | Versión del formato del snapshot |
+| `store_snapshot Json` | Nombre, teléfono y dirección de retiro en ese momento |
+| `placed_at`, `accepted_at`, `preparing_at`, `ready_at`, `out_for_delivery_at`, `fulfilled_at`, `completed_at`, `cancelled_at` | Tiempos operativos (métricas: cuánto tardó en aceptar, preparar, entregar) |
+| `expires_at` | Vencimiento del estado pendiente actual (pago o aceptación) |
+| `estimated_ready_at` | `placed_at + prepTimeMinutes`, ajustable al aceptar |
+| `cancel_reason` (código), `cancel_note`, `cancelled_by` (`BUYER` \| `STORE` \| `SYSTEM`) | |
+| `needs_attention` (código, nullable) | `REFUND_REQUIRED`, `PAID_AFTER_CANCEL`, `AMOUNT_MISMATCH`, … (ver §11) |
+| `version Int` | Bloqueo optimista para las transiciones |
+| `created_at`, `updated_at` | |
+
+Índices:
+- `(businessId, status, placedAt)` para el panel;
+- `(storeId, expiresAt)` para los vencimientos;
+- `(buyer_phone_e164, storeId, status)` para el límite de pendientes.
+
+**`CommerceOrderItem`** es el snapshot histórico; nunca se recalcula:
+
+| Campo | Notas |
+|---|---|
+| `id`, `order_id`, `business_id`, `position` | |
+| `product_id?`, `variant_id?` | Solo referencia; null si algún día se borra (un producto que se vendió no se borra, se archiva: regla de C2.2) |
+| `product_name`, `variant_name?`, `sku?` | Copiados del `LineSnapshot` |
+| `options Json` | `[{ groupName, optionName, priceDelta }]`, con los nombres de ese momento |
+| `base_price`, `options_total`, `unit_price`, `quantity`, `line_total` | |
+| `snapshot Json` | El `LineSnapshot` completo de `quoteSelection` |
+
+**`CommerceOrderEvent`** es el historial, de solo agregar:
+- `id`, `order_id`, `business_id`;
+- `type`: `STATUS_CHANGED`, `PAYMENT_CHANGED`, `NOTE_ADDED`, `STOCK_RELEASED`, `ATTENTION_FLAGGED`, `NOTIFICATION_FAILED`;
+- `from_status`, `to_status`, `actor_type` (`BUYER` \| `STAFF` \| `SYSTEM` \| `PROVIDER`), `actor_user_id?`, `reason?`, `metadata Json?` y `created_at`.
+
+Es la fuente del historial en el panel y en el seguimiento (filtrado).
+
+**`CommerceStockReservation`:**
+- `id`, `business_id`, `store_id`, `order_id`, `product_id`, `variant_id?`, `quantity`;
+- `status`: `ACTIVE` → `CONSUMED` | `RELEASED`;
+- `expires_at`, `consumed_at?`, `released_at?`, `release_reason?`;
+- índice `(status, expiresAt)`.
+
+**`CommercePayment`** es un intento de pago; puede haber más de uno por pedido:
+- `id`, `order_id`, `business_id`;
+- `provider` (`SIMULATED` \| `OFFLINE` \| `MERCADOPAGO`), `provider_payment_id?` con `@@unique([provider, providerPaymentId])`;
+- `status`, `amount`, `currency`, `idempotency_key` (único);
+- `raw_status`, `last_checked_at`, `created_at`, `updated_at`.
+
+**`CommercePaymentEvent`** (C4, se diseña ahora):
+- `provider`, `provider_event_id` (único), `payload_hash`, `received_at`, `processed_at?`, `result`.
+
+Cada webhook se registra antes de procesarse.
+
+**`CommerceOrderNotification`** es un outbox: se escribe en la **misma transacción** que el cambio de estado.
+- `id`, `order_id`, `business_id`;
+- `audience` (`STORE` \| `BUYER`), `channel` (`IN_APP` \| `EMAIL` \| `WHATSAPP` \| `PUSH`), `template`;
+- `dedupe_key` (único: `{orderId}:{evento}:{audiencia}:{canal}`);
+- `status`, `attempts`, `next_attempt_at`, `sent_at?`, `error_class?`.
+
+**`CommercePushSubscription`** (C3.4, preparado): `user_id`, `business_id`, `endpoint` (único), `keys`, `created_at`, `revoked_at`.
+
+**Migraciones** (todas aditivas y solo locales hasta tu autorización):
+
+| Fase | Migración | Contenido |
+|---|---|---|
+| C3.1 | — | Sin base de datos |
+| C3.2 | `…_commerce_checkout_consent` | Valor `COMMERCE_CHECKOUT` en `ConsentSource` |
+| C3.3 | `…_commerce_orders` | Pedidos, líneas, eventos, reservas, pagos, columnas nuevas de la tienda y enums |
+| C3.4 | `…_commerce_order_notifications` | Outbox y suscripciones push |
+| C3.5 | `…_commerce_payment_events` | Registro de webhooks, para dejarlo listo para C4 |
+
+### 4.2 Snapshot histórico
+
+`quoteSelection()` ya devuelve un `LineSnapshot`: producto, variante (nombre, precio, SKU) y adicionales (grupo, opción, delta), con los totales. El pedido lo copia **tal cual**.
+
+- El panel y el seguimiento leen siempre del pedido, nunca del catálogo.
+- Cambiar un precio, renombrar una opción o archivar un producto no altera ningún pedido.
+- La foto de una línea se muestra si el producto todavía existe; si no, la línea se ve igual, sin foto.
+
+### 4.3 Máquinas de estado
+
+**Estado del pedido** (`OrderStatus`):
+
+```mermaid
+stateDiagram-v2
+  [*] --> PENDING_PAYMENT: pago online
+  [*] --> PENDING_ACCEPTANCE: pago al retirar/recibir
+  PENDING_PAYMENT --> PENDING_ACCEPTANCE: pago aprobado (sistema)
+  PENDING_PAYMENT --> EXPIRED: venció el plazo de pago
+  PENDING_PAYMENT --> CANCELLED: el comprador desiste
+  PENDING_ACCEPTANCE --> ACCEPTED: comercio acepta
+  PENDING_ACCEPTANCE --> REJECTED: comercio rechaza (motivo)
+  PENDING_ACCEPTANCE --> EXPIRED: nadie respondió a tiempo
+  PENDING_ACCEPTANCE --> CANCELLED: el comprador cancela
+  ACCEPTED --> PREPARING
+  ACCEPTED --> READY_FOR_PICKUP: retiro
+  ACCEPTED --> OUT_FOR_DELIVERY: delivery
+  PREPARING --> READY_FOR_PICKUP: retiro
+  PREPARING --> OUT_FOR_DELIVERY: delivery
+  READY_FOR_PICKUP --> FULFILLED: retirado
+  OUT_FOR_DELIVERY --> FULFILLED: entregado
+  FULFILLED --> COMPLETED: pago confirmado
+  ACCEPTED --> CANCELLED: comercio (motivo)
+  PREPARING --> CANCELLED: comercio (motivo)
+  READY_FOR_PICKUP --> CANCELLED: no lo retiró
+  OUT_FOR_DELIVERY --> CANCELLED: no se pudo entregar
+  COMPLETED --> [*]
+  CANCELLED --> [*]
+  REJECTED --> [*]
+  EXPIRED --> [*]
+```
+
+- **Saltear "En preparación"** está permitido, para comercios simples.
+- **`FULFILLED` y `COMPLETED`** se separan para no confundir "lo entregué" con "está cobrado y cerrado". Con pago online, `FULFILLED` pasa solo a `COMPLETED`. Con pago al recibir, pasa cuando el comercio marca "Cobrado".
+- **Estados finales:** `COMPLETED`, `CANCELLED`, `REJECTED` y `EXPIRED`. No hay vuelta atrás: un error se corrige con otro pedido, nunca reabriendo uno.
+
+**Estado del pago** (`PaymentStatus`, aparte):
+
+| Estado | Significa |
+|---|---|
+| `PENDING` | Pago online iniciado, sin resultado |
+| `PENDING_OFFLINE` | Se paga al retirar o recibir |
+| `PAID` | Cobrado (online, confirmado con el proveedor; offline, marcado por el comercio) |
+| `FAILED` | El proveedor lo rechazó (el comprador puede reintentar mientras el pedido siga en `PENDING_PAYMENT`) |
+| `EXPIRED` | Nunca se pagó y el pedido venció |
+| `VOIDED` | Offline y el pedido se canceló antes de cobrar: no hay nada que devolver |
+| `REFUND_REQUIRED` | Se cobró y el pedido se canceló o rechazó: hay que devolver. En C3 la devolución es **manual** y queda la alerta |
+| `REFUNDED` / `PARTIALLY_REFUNDED` | Devolución hecha (en C4, por API del proveedor) |
+
+**Reglas que unen los dos estados** (las valida el servidor en cada transición):
+- Un pedido online no pasa de `PENDING_PAYMENT` sin `PAID`.
+- Cancelar o rechazar un pedido `PAID` lo deja en `REFUND_REQUIRED`, con advertencia en la confirmación: "Este pedido ya está cobrado ($ 870). Cancelarlo no devuelve el dinero automáticamente: vas a tener que hacer la devolución".
+- Un pago que llega **después** de que el pedido venció o se canceló no lo revive. Queda `PAID` sobre un pedido cerrado → `needs_attention = PAID_AFTER_CANCEL` → `REFUND_REQUIRED` y alerta.
+- `COMPLETED` exige `FULFILLED` y `PAID`.
+
+### 4.4 Quién puede hacer qué
+
+| Acción | Quién | Requisitos |
+|---|---|---|
+| Aceptar, marcar en preparación, listo, en camino, entregado o retirado | `OWNER`, `ADMIN`, `OPERATOR` | Estado de origen válido |
+| Rechazar (antes de aceptar) | `OWNER`, `ADMIN`, `OPERATOR` | Motivo obligatorio |
+| Cancelar un pedido aceptado | `OWNER`, `ADMIN` | Motivo obligatorio; advertencia si está cobrado |
+| Marcar "Cobrado" (offline) | `OWNER`, `ADMIN`, `OPERATOR` | Pedido no final |
+| Marcar devolución hecha | `OWNER`, `ADMIN` | `REFUND_REQUIRED` |
+| Pausar o reanudar pedidos | `OWNER`, `ADMIN` | |
+| Ver pedidos | Los cuatro roles | `VIEWER` no ve el celular ni el email completos |
+| Cancelar como comprador | Quien tiene el enlace de seguimiento | Solo en `PENDING_PAYMENT` o `PENDING_ACCEPTANCE` |
+
+**Cómo se ejecuta cada transición:**
+- El cliente manda `{ from, to, version, reason? }`.
+- El servidor hace `UPDATE … WHERE id AND business_id AND status = from AND version = v`.
+  - Si no actualiza nada y el pedido ya está en `to`, responde 200 con el pedido: el doble clic es idempotente.
+  - Si está en otro estado → 409 "Este pedido cambió: ahora está *Cancelado*".
+- En la misma transacción: evento, efecto sobre el stock y notificaciones en el outbox.
+
+### 4.5 Preparación y entrega (Commerce → Pedidos)
+
+**Bandeja principal**, ordenada por urgencia:
+- **Nuevos** (`PENDING_ACCEPTANCE`): resaltados, con contador de espera ("hace 4 min"); en rojo si superan `attention_alert_minutes`.
+- **En curso** (`ACCEPTED`, `PREPARING`): con el tiempo estimado.
+- **Listos / En camino.**
+- **Historial:** finales, con filtro por estado, fecha, modalidad y búsqueda por número o nombre.
+
+**Detalle del pedido:**
+- líneas con variante y adicionales, notas, modalidad, dirección con barrio y mapa;
+- contacto del comprador;
+- totales, estado del pago (en un bloque aparte) e historial de eventos.
+
+**Acciones:**
+- un botón principal por estado: "Aceptar", "Empezar a preparar", "Listo para retirar", "Salió", "Entregado";
+- secundarias: "Rechazar", "Cancelar";
+- el dinero va aparte, en el bloque de pago: "Marcar cobrado" y "Marcar devolución hecha".
+
+**Además:**
+- **Pausar pedidos:** interruptor en la cabecera de Pedidos ("30 min", "1 hora", "Hasta que lo reactive"). La tienda muestra "No estamos tomando pedidos ahora".
+- **Advertencias:** se ven en la tarjeta, en el detalle y en el diálogo de confirmación:
+  - "Requiere devolución";
+  - "Pago recibido después de cancelar";
+  - "El monto cobrado no coincide".
+- **Celular:** misma bandeja en una columna; las acciones son botones grandes fijos abajo del detalle.
+
+---
+
+## 5. Estrategia de stock
+
+**Qué se controla:** solo productos o variantes con `trackStock = true`. Los adicionales no tienen stock: solo "disponible" o "agotado hoy", como en C2.3.
+
+**Cómo se reserva:** se descuenta del stock **al confirmar el pedido**, con una escritura condicional atómica:
+
+```sql
+UPDATE commerce_product_variants
+   SET stock_quantity = stock_quantity - :q, version = version + 1
+ WHERE id = :id AND track_stock AND stock_quantity >= :q
+-- 0 filas = no alcanza → se revierte todo el pedido
+```
+
+Lo mismo para productos sin variantes. Postgres bloquea la fila hasta el commit, así que dos compras simultáneas de la última unidad no pueden pasar las dos: **no hay sobreventa**, sin locks globales ni `SERIALIZABLE`.
+
+Para cada línea se crea una `CommerceStockReservation ACTIVE`, que dice exactamente cuánto devolver.
+
+**Vencimiento:**
+
+| Pedido | La reserva vence |
+|---|---|
+| `PENDING_PAYMENT` | `placed_at` + 15 min (plazo de pago) |
+| `PENDING_ACCEPTANCE` | `placed_at` + `acceptance_timeout_minutes` |
+| Aceptado | Pasa a `CONSUMED`: el stock ya es del pedido |
+
+**Liberación segura** (una sola vez, pase lo que pase):
+
+```sql
+UPDATE commerce_stock_reservations SET status='RELEASED', released_at=now(), release_reason=:r
+ WHERE id=:id AND status='ACTIVE'
+-- solo si actualizó 1 fila → se devuelve :q al stock
+```
+
+Así, un reintento, un job que corre dos veces o una cancelación que coincide con un vencimiento no devuelven stock dos veces.
+
+**Quién libera:**
+1. La transición a `CANCELLED`, `REJECTED` o `EXPIRED` (en la misma transacción).
+2. El job de vencimientos, cada minuto: pedidos con `expires_at` vencido → `EXPIRED` + liberación.
+3. **Sin Redis** (desarrollo, o si la cola cae): el mismo barrido corre antes de cada checkout y de cada lectura de la bandeja, limitado a esa tienda. Nunca depende de un solo mecanismo.
+4. Una invariante de la reconciliación: reserva `ACTIVE` de un pedido final → se libera y se registra la anomalía.
+
+**Cancelar después de aceptar:**
+- antes de "En preparación", el stock vuelve solo;
+- después, el diálogo pregunta "¿Vuelven estas unidades al stock?" (por defecto, no: una comida preparada no vuelve).
+
+**El dueño edita el stock con pedidos pendientes:** el número que ve es "disponible" (ya descontado). Así, editar no pisa reservas.
+
+**"Agotado hoy" o pausa después de un pedido:** no afecta pedidos ya confirmados.
+
+---
+
+## 6. Notificaciones y seguimiento (C3.4)
+
+**Mecanismo único:** el **outbox** (`CommerceOrderNotification`).
+- La transición escribe las notificaciones en su propia transacción. Un worker las envía con reintentos y backoff.
+- `dedupe_key` única: un reintento de la transición, del job o del webhook **no** genera un segundo aviso.
+- El envío por WhatsApp usa además la `idempotencyKey` de `MessagingService` (`order:{id}:{evento}`), que ya evita duplicados contra el proveedor.
+
+### Para el comercio
+
+| Qué | Cómo |
+|---|---|
+| Pedido nuevo en tiempo real | **SSE**: `GET /commerce/orders/stream`, autenticado como el resto del panel. Con varias instancias de la API, el aviso viaja por Redis pub/sub. **Respaldo**: el panel consulta `GET /commerce/orders/changes?cursor=` cada 15 s si el stream se corta. Nunca depende de una sola vía |
+| Alertas en el panel | Contador en el menú "Tienda online" y en la pestaña Pedidos; título de la pestaña del navegador ("(2) Pedidos nuevos"); aviso en cualquier pantalla del panel |
+| Sonido opcional | Se activa con "Activar sonido de pedidos" (los navegadores exigen una interacción) y "Probar sonido". La preferencia es por dispositivo. Suena con cada pedido nuevo hasta que alguien lo abre |
+| Email operativo | Al `operationalContact`, o al email de notificaciones del dueño, por cada pedido nuevo (Resend) |
+| Push | C3.4 deja la suscripción Web Push (VAPID) y el modelo; el envío real se activa cuando lo apruebes |
+| Pedido sin atender | El job de cada minuto: `PENDING_ACCEPTANCE` con más de `attention_alert_minutes` → alerta fuerte en el panel + email; a los `acceptance_timeout_minutes`, vence (D3). En curso más allá del tiempo estimado → aviso suave |
+
+### Para el comprador
+
+**Página de seguimiento:** `https://{sub}.flikker.uy/pedido/{token}`.
+- Sin iniciar sesión.
+- Token de 32 bytes, guardado solo como hash.
+- `noindex`, `Cache-Control: no-store` y `Referrer-Policy: no-referrer`.
+- Limitada por IP; un token inválido da el mismo 404 que uno inexistente.
+
+**Qué muestra:**
+- número, estado en palabras simples con una línea de tiempo ("Recibimos tu pedido" → "Lo están preparando" → "Listo para retirar" / "En camino" → "Entregado");
+- líneas, totales, modalidad, demora estimada y contacto del comercio;
+- motivo si se canceló o rechazó;
+- "Cancelar pedido" mientras está pendiente;
+- **nunca** datos de otros pedidos ni el celular completo.
+
+**Actualización:** consulta cada 20 s mientras el pedido no está en un estado final; se detiene en segundo plano y al terminar.
+
+**Avisos transaccionales:** recibido, aceptado, listo o en camino, entregado, cancelado o rechazado.
+- **Email:** si dejó email.
+- **WhatsApp:** solo si el negocio tiene un remitente activo **y** el número no está bloqueado (`SUPPRESSED`). Es transaccional y no requiere el consentimiento promocional.
+- Si WhatsApp (WASender) no está disponible, **Commerce funciona igual**: la página de seguimiento, que se muestra apenas se confirma el pedido, y el email son suficientes.
+
+---
+
+## 7. Pagos: arquitectura intercambiable
+
+```ts
+interface PaymentProvider {
+  readonly key: 'SIMULATED' | 'MERCADOPAGO';
+  /** Inicia el cobro. Idempotente por `idempotencyKey`. */
+  createPayment(input: { orderId; amount; currency; description; idempotencyKey; returnUrl })
+    : Promise<{ providerPaymentId?: string; redirectUrl?: string }>;
+  /** Fuente de verdad: el estado real, consultado al proveedor. */
+  getPayment(providerPaymentId: string)
+    : Promise<{ status; amount; currency; externalReference: string }>;
+  refund(providerPaymentId: string, amount?: string): Promise<{ status }>;
+  /** Verifica la autenticidad del webhook (firma) y extrae el id del evento. */
+  parseWebhook(req): { eventId: string; providerPaymentId: string } | null;
+}
+```
+
+**C3 tiene dos medios:**
+- **Simulado**:
+  - solo con `COMMERCE_PAYMENTS_SIMULATED=1` y nunca con `NODE_ENV=production`; si alguien lo activa en producción, la API no arranca;
+  - la página "Pago de prueba" tiene "Aprobar", "Rechazar" y "Dejar pendiente". Envía un webhook firmado con HMAC al **mismo** endpoint y por el **mismo** procesamiento que va a usar Mercado Pago;
+  - sirve para probar webhooks repetidos, desordenados, tardíos y con monto distinto, sin dinero real.
+- **Pago al retirar o recibir** (offline): queda `PENDING_OFFLINE` y el comercio marca "Cobrado". Habilitarlo o no en el lanzamiento es la decisión D1.
+
+**Procesamiento de un webhook** (igual en C3 y C4):
+1. Se verifica la firma; si es inválida → 401 y se registra.
+2. Se guarda `CommercePaymentEvent` con `provider_event_id` único. Si ya existía, 200 y no se hace nada.
+3. **Nunca se confía en el contenido del webhook**: se consulta `getPayment()` al proveedor.
+4. Se compara con el pedido: `externalReference` = id del pedido, mismo monto, misma moneda. Si algo no coincide → `needs_attention = AMOUNT_MISMATCH`, no se avanza y se alerta.
+5. Se aplica la transición de pago con bloqueo optimista. Un pago aprobado sobre un pedido vencido o cancelado sigue la regla de §4.3.
+
+**Mercado Pago en C4:**
+- Checkout Pro con `external_reference` = id del pedido y `notification_url` por tienda.
+- Firma `x-signature` con el verificador que ya existe.
+- Confirmación con `GET /v1/payments/{id}`.
+- Devoluciones por API.
+- **Cada comercio cobra en su propia cuenta** (OAuth de Mercado Pago, marketplace): Flikker no toca el dinero.
+- Los tokens se guardan cifrados y nunca pasan por el chat ni por el repositorio. Se diseña en C4 con tu autorización.
+
+**Publicar una tienda:** `POST /commerce/publish` sigue en 409. C3.5 suma un **checklist de preparación**, visible en el panel:
+- pagos configurados y verificados;
+- un pedido de prueba completo (simulado) aceptado y entregado desde Pedidos;
+- un canal de aviso al comercio probado (sonido o email);
+- horarios y cobertura válidos.
+
+Aunque el checklist esté completo, publicar queda detrás de `COMMERCE_PUBLISHING_ENABLED`, apagado hasta C4 y tu autorización.
+
+---
+
+## 8. Fidelización (preparado, sin acreditar todavía)
+
+- **Evento:** `commerce.order.completed` se emite **solo** en la transición a `COMPLETED` (que implica `FULFILLED` y `PAID`). Nunca por un carrito, un pedido pendiente, uno sin pagar, uno cancelado o uno rechazado.
+- **Una sola recompensa por compra:** el handler hace `DomainEventClaimService.claimOnce('commerce_order_reward', orderId)`. Si el evento se repite (reintento, webhook duplicado, job doble), el segundo intento no hace nada.
+- **A quién:** solo a pedidos con `customer_id`, es decir, comprados con sesión de Mi Flikker, que es una identidad verificada por OTP. Un invitado no suma en el momento (decisión D4). La página de seguimiento puede ofrecer "Sumá esta compra a Mi Flikker" con verificación por código, dentro de los 7 días.
+- **Qué acredita:** se decide en la integración con Flikker Pass y Benefits, después de C3. Las opciones son un sello por compra, puntos por monto o una "visita" con fuente `commerce`.
+- **Devolución después de acreditar:** se registra `commerce.order.refunded` para que la integración pueda revertir. La reversión se define junto con la integración.
+
+---
+
+## 9. Seguridad y datos personales
+
+**Multi-tenant:**
+- **Panel:** toda lectura y escritura va por `{ id, businessId }` con el negocio activo de la sesión. Un id de otro negocio responde 404, igual que uno inexistente. Hay tests por cada ruta con dos negocios.
+- **Rutas públicas:** resuelven la tienda por subdominio y buscan el pedido **por hash del token y por tienda**. Un token de la tienda A en la tienda B → 404.
+
+**Sin enumeración:**
+- los ids son UUID;
+- el número público (#1043) nunca sirve para buscar desde afuera;
+- el seguimiento solo funciona con el token;
+- las respuestas de error no distinguen "no existe" de "no es tuyo".
+
+**Validación de transiciones:** solo en el servidor, con la tabla de la máquina de estados (§4.3), el rol (§4.4) y el estado de origen (§4.4).
+
+**Datos personales del comprador:**
+- solo se piden nombre, celular, email opcional y dirección (si es delivery);
+- solo los ven los miembros del negocio; `VIEWER` los ve enmascarados;
+- **nunca** van a logs: se registra el hash del destinatario, como ya hace `MessagingService`;
+- la exportación queda solo para el dueño.
+
+**Retención:** a los 24 meses (decisión D5) se anonimizan nombre, celular, email, dirección y notas. Se conservan totales, líneas y fechas para las métricas del comercio.
+
+**Abuso:**
+- limitador por IP en `quote`, `preview`, `place` y `track`;
+- máximo 3 pedidos pendientes por celular y tienda;
+- honeypot. Si aparece abuso real, Cloudflare Turnstile.
+
+**Contenido:** las notas y referencias son texto plano, con longitud máxima, sin HTML y escapadas en el panel, el email y WhatsApp.
+
+**Auditoría:** cada acción de staff queda en `CommerceOrderEvent`, con usuario y motivo; las sensibles (cancelar cobrado, devolución, pausa) también en `AuditLog`.
+
+---
+
+## 10. Observabilidad, reconciliación y recuperación
+
+**Registro:**
+- logs estructurados con `orderId`, `storeId` y `event`, sin datos personales;
+- contadores: pedidos creados o rechazados por motivo (`PRICE_CHANGED`, `OUT_OF_STOCK`, `CLOSED`, `NOT_COVERED`), tiempo a aceptar, vencidos, notificaciones fallidas.
+
+**Job de reconciliación**, cada minuto con BullMQ; cada paso es idempotente y por lotes:
+1. Vence pedidos y reservas con `expires_at` pasado.
+2. Pagos `PENDING` con más de 10 min: consulta `getPayment()` al proveedor (por si el webhook no llegó).
+3. Invariantes:
+   - reserva `ACTIVE` de un pedido final → liberar;
+   - pedido `PAID` final no completado → `REFUND_REQUIRED`;
+   - `COMPLETED` sin `PAID` → alerta.
+4. Notificaciones `FAILED` reintentables cuyo `next_attempt_at` ya pasó → reintento. Las agotadas quedan visibles en el detalle del pedido ("No pudimos avisarle al comprador por email").
+5. Alertas de pedidos sin atender.
+
+**Vista para administradores de Flikker:** "Pedidos con problemas" (`needs_attention`), por negocio, sin ver los datos personales completos.
+
+**Recuperación:**
+- Cualquier operación interrumpida se retoma con su clave de idempotencia (checkout), su versión (transiciones), su `provider_event_id` (webhooks) o su `dedupe_key` (notificaciones).
+- No hay pasos que requieran intervención manual en la base.
+
+---
+
+## 11. Casos excepcionales
+
+| Caso | Qué pasa |
+|---|---|
+| Doble clic en "Confirmar" o la red se corta después del commit | Misma `Idempotency-Key` → el mismo pedido |
+| Dos personas compran la última unidad al mismo tiempo | La escritura condicional deja pasar a una; la otra recibe `OUT_OF_STOCK` sin pedido |
+| El precio cambia entre el preview y la confirmación | `409 PRICE_CHANGED`; se muestra el total nuevo; no se crea nada |
+| Se agota un adicional durante el checkout | `quoteSelection` falla en esa línea → el comprador corrige |
+| El comercio cierra (horario) o pausa pedidos durante el checkout | `409 STORE_CLOSED` o `ORDERS_PAUSED`, con el horario de reapertura |
+| La dirección queda fuera de cobertura porque se desactivó la zona | `NOT_COVERED` al confirmar; se ofrece retiro |
+| Se alcanza la capacidad (`maxConcurrentOrders`) | "El comercio tiene muchos pedidos ahora; probá en unos minutos" |
+| El webhook llega dos veces o desordenado | `provider_event_id` único + consulta al proveedor = estado real |
+| Se paga después de vencido o cancelado | El pedido no revive; `REFUND_REQUIRED` + alerta |
+| El monto pagado no coincide | `AMOUNT_MISMATCH`, no avanza, alerta |
+| El comercio no responde | Alerta a los 5 min; vence a los 20 (D3); se libera el stock y se avisa al comprador |
+| Dos personas del staff tocan el mismo pedido | Bloqueo optimista: el segundo ve "Este pedido cambió" |
+| El dueño cambia o archiva un producto con pedidos | Los pedidos no cambian (snapshot) |
+| Se edita una zona o su costo con pedidos en curso | Los pedidos conservan la zona y el costo de su snapshot |
+| La API se reinicia con pedidos pendientes | Los vencimientos son por fecha en la base; el siguiente barrido los resuelve |
+| No hay Redis | Sin SSE entre instancias ni jobs programados: el panel consulta cada 15 s y el barrido corre en cada checkout y en cada lectura de la bandeja |
+| WhatsApp caído | Commerce sigue: seguimiento + email; el WhatsApp se reintenta por el outbox sin duplicar |
+| El comprador pierde el enlace | Está en el email; sin email, el comercio lo encuentra por número y nombre y le reenvía el enlace (se genera uno nuevo y el anterior deja de valer) |
+| Pedido de un negocio suspendido o dado de baja | No se puede comprar (C2.4 ya bloquea la tienda); los pedidos en curso se siguen pudiendo cerrar desde el panel |
+
+---
+
+## 12. Tests
+
+**Unitarios (puros):**
+- máquina de estados: todas las transiciones válidas e inválidas por rol, y las reglas que unen pedido y pago;
+- `lineKey` y fusión de líneas del carrito;
+- cálculo del preview: mínimos, envío gratis y redondeos en Decimal;
+- vencimientos;
+- plantillas de notificación (sin datos de más).
+
+**Integración (API, base local `flikker_ci_c2`):**
+- carrito: precios cambiados, productos archivados o pausados, variantes y adicionales agotados, límites;
+- checkout:
+  - horario y fechas cerradas;
+  - cobertura (barrio cubierto, no cubierto, punto a confirmar);
+  - mínimos y capacidad;
+  - consentimiento promocional desmarcado y marcado (evento con versión);
+  - Mi Flikker con y sin sesión;
+- `place`:
+  - idempotencia (misma clave, clave con otro contenido);
+  - `PRICE_CHANGED`;
+  - **concurrencia**: 20 compras simultáneas de 5 unidades → exactamente 5 pedidos y stock en 0, nunca negativo;
+- reservas: vencimiento, liberación única ante cancelación + vencimiento simultáneos, barrido sin Redis;
+- transiciones:
+  - permisos por rol;
+  - bloqueo optimista;
+  - doble clic;
+  - cancelar cobrado → `REFUND_REQUIRED`;
+- pagos simulados: aprobado, rechazado, pendiente, webhook repetido, desordenado, tardío, monto distinto, firma inválida;
+- notificaciones: una por evento aunque la transición o el job se repitan; fallas y reintentos; sin WhatsApp;
+- fidelización: `completed` una sola vez; nada por cancelado, rechazado o sin pagar;
+- multi-tenant: cada ruta con dos negocios; token de otra tienda → 404; números secuenciales inútiles desde afuera;
+- snapshot: cambiar o archivar producto, opción y zona después del pedido → el pedido no cambia;
+- tienda sin productos con stock controlado y tienda con 150 productos.
+
+**Web (Jest):** estado del carrito y persistencia, mensajes de cambio de precio, contrato de las respuestas nuevas.
+
+**Visuales (Playwright + axe)**, con la cafetería y la tienda de productos físicos, en escritorio y celular:
+1. Agregar con variante y adicionales.
+2. Recargar y conservar.
+3. Cambiar el precio en el panel y ver el aviso en el carrito.
+4. Checkout de retiro y de delivery con un barrio cubierto y otro no.
+5. Pagar con el simulador.
+6. Ver el pedido aparecer en el panel en tiempo real.
+7. Aceptar → preparar → listo → entregado.
+8. Seguimiento del comprador actualizándose.
+9. Cancelar.
+10. Pausar pedidos.
+
+Todo sin errores de accesibilidad ni desbordes, y con la suite completa, el typecheck y el lint al final de cada fase.
+
+---
+
+## 13. División por fases
+
+| Fase | Entrega | Migración | Lo que **no** hace |
+|---|---|---|---|
+| **C3.1 Carrito** | `cart/quote`; carrito en `localStorage` (panel lateral u hoja); botón "Agregar" en el producto; avisos de precio y disponibilidad | — | No crea pedidos ni reserva stock |
+| **C3.2 Checkout** | Página de checkout; `checkout/preview` (modalidad, horario, cobertura, envío, mínimos, capacidad); consentimiento promocional separado; recuadro opcional de Mi Flikker | `ConsentSource.COMMERCE_CHECKOUT` | "Confirmar pedido" visible pero deshabilitado hasta C3.3 |
+| **C3.3 Motor de pedidos + Pedidos** | Modelo completo; `place` con idempotencia y reservas; máquina de estados; proveedor de pago simulado y pago offline; Commerce → Pedidos (bandeja, detalle, acciones, pausa); vencimientos | `commerce_orders` | Sin notificaciones externas (solo la bandeja, que se refresca) |
+| **C3.4 Notificaciones y seguimiento** | Outbox; SSE + respaldo por consulta; sonido; email operativo y al comprador; WhatsApp opcional; alertas de pedidos sin atender; página de seguimiento; suscripción push preparada | `commerce_order_notifications` | Push sin enviar hasta tu OK |
+| **C3.5 Pruebas completas y cierre** | Recorridos punta a punta; casos excepcionales de §11; reconciliación; vista "Pedidos con problemas"; evento de fidelización con `claimOnce`; checklist de preparación para publicar; registro de webhooks listo para C4 | `commerce_payment_events` | Sin Mercado Pago real, sin publicar tiendas |
+
+Cada fase termina con commits locales chicos, la suite completa, typecheck, lint, capturas e informe, como en C2.
+
+---
+
+## 14. Decisiones que necesito de vos
+
+| # | Decisión | Propuesta |
+|---|---|---|
+| D1 | ¿Se permite **pago al retirar o recibir** (efectivo, POS o transferencia) además del online? | **Sí**, como opción que cada comercio activa: es habitual en Uruguay y no depende de C4. El pedido queda "Cobro pendiente" hasta que el comercio lo marca |
+| D2 | **Pedidos programados** (para otro horario o día) | **Fuera de C3.** Primero "lo antes posible"; los programados complican capacidad y vencimientos |
+| D3 | Pedido **sin respuesta** del comercio | Alerta a los 5 min y **vence a los 20** (configurable por tienda), con aviso al comprador y stock liberado. La alternativa, solo alertar, deja al comprador esperando sin saber |
+| D4 | Recompensas para **invitados** | Solo para compras con **Mi Flikker** (identidad verificada), con la opción de sumar la compra después verificando el celular. Por celular sin verificar se puede acreditar a otra persona |
+| D5 | **Retención** de datos personales del comprador | Anonimizar a los **24 meses** y conservar totales y líneas |
+| D6 | Cancelación por el **comprador** | Solo mientras el pedido está pendiente (antes de que el comercio lo acepte) |
+
+Con tu OK sobre el diseño y estas decisiones, empiezo por C3.1, que no toca la base ni el dinero.

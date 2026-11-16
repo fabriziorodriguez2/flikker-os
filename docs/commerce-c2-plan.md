@@ -7,6 +7,8 @@ Estado: **C2.0 a C2.5 implementados en la rama local `commerce/c1`** (sin push n
 - tienda estándar configurable por el comercio;
 - diseños a medida como servicio adicional de Flikker.
 
+Pendientes de C2 cerrados antes de C3 (2026-11-16): publicación de fotos todo o nada con reconciliación del bucket público, retiro automático de fotos de productos que dejan de verse, y aviso de cambios sin guardar al navegar dentro del panel. Diseño de C3: `docs/commerce-c3-design.md`.
+
 Fuera de alcance: carrito, checkout, pagos y pedidos (C3+). Nada se publica: `POST /commerce/publish` sigue en 409 hasta que existan pedidos y un pago verificado.
 
 ---
