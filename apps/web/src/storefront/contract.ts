@@ -7,6 +7,8 @@
  * disponibilidad, URLs) vive fuera de la presentación.
  */
 
+import type { ThemeSettings } from "./design";
+
 export type StorefrontMode = "public" | "preview";
 
 export type BrandImage = { url: string } | { version: string };
@@ -131,17 +133,27 @@ export interface StorefrontPreviewInfo {
   hiddenProducts: { draft: number; inactive: number };
 }
 
+/** C2.5 — Tema efectivo y opciones de diseño (ya validadas por la API). */
+export interface StorefrontDesign {
+  theme: { key: string; version: number };
+  settings: ThemeSettings;
+}
+
 export interface StorefrontData {
   mode: StorefrontMode;
   store: StorefrontStore;
+  design: StorefrontDesign;
   categories: StorefrontCategory[];
   products: StorefrontProductCard[];
+  /** Destacados en orden (vacío = no hay; nunca se inventan). */
+  featured: StorefrontProductCard[];
   preview: StorefrontPreviewInfo | null;
   ordering: { enabled: false };
 }
 
 export interface StorefrontProductData {
   store: StorefrontStore;
+  design: StorefrontDesign;
   product: StorefrontProductDetail;
   category: { slug: string; name: string } | null;
   preview: StorefrontPreviewInfo | null;

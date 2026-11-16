@@ -66,7 +66,7 @@ export default function ProductGallery({ images, name }: { images: StoreImage[];
               aria-label={`Ver foto ${i + 1}`}
               aria-current={i === active ? "true" : undefined}
               className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-[14px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)] focus-visible:ring-offset-2 ${
-                i === active ? "ring-2 ring-[var(--sf-accent)] ring-offset-2 ring-offset-[#fbfaf8]" : "opacity-70 hover:opacity-100"
+                i === active ? "ring-2 ring-[var(--sf-accent)] ring-offset-2 ring-offset-[var(--sf-bg)]" : "opacity-70 hover:opacity-100"
               }`}
             >
               {img.thumbUrl ? (

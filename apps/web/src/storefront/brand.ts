@@ -62,26 +62,50 @@ export interface StoreTheme {
   /** Portada sin imagen: degradado con los dos colores del comercio. */
   coverFrom: string;
   coverTo: string;
+  /** C2.5 — Fondo de la página (uno de los presets seguros). */
+  background: string;
+  /** Superficies (tarjetas, bloques): blanco, o un tono apenas distinto si el fondo ya es blanco. */
+  surface: string;
 }
 
 export const PAGE_BACKGROUND = "#fbfaf8";
+const DARK = "#14110f";
 
-export function storeTheme(colors: { primary: string | null; secondary: string | null }): StoreTheme {
-  const accent = safeHex(colors.primary) ?? FALLBACK_ACCENT;
+export function storeTheme(
+  colors: { primary: string | null; secondary: string | null },
+  background: string = PAGE_BACKGROUND,
+): StoreTheme {
+  const bg = safeHex(background) ?? PAGE_BACKGROUND;
+  let accent = safeHex(colors.primary) ?? FALLBACK_ACCENT;
+  // Colores viejos (C1) que no cumplen: se oscurecen hasta que el texto de
+  // los botones se lea (Diseño ya no deja guardar combinaciones así).
+  const bestText = (c: string) => (contrast(c, "#ffffff") >= contrast(c, DARK) ? "#ffffff" : DARK);
+  for (let i = 0; i < 20 && contrast(accent, bestText(accent)) < 4.5; i++) accent = mix(accent, "#000000", 0.08);
+  const onAccent = bestText(accent);
   const secondary = safeHex(colors.secondary);
-  const onAccent = contrast(accent, "#ffffff") >= 4.5 ? "#ffffff" : contrast(accent, "#14110f") >= contrast(accent, "#ffffff") ? "#14110f" : "#ffffff";
   return {
     accent,
     onAccent,
-    accentInk: readableOn(accent, PAGE_BACKGROUND),
-    accentSoft: mix(accent, "#ffffff", 0.9),
+    accentInk: readableOn(accent, bg),
+    accentSoft: mix(accent, bg, 0.9),
     coverFrom: mix(accent, "#000000", 0.15),
     coverTo: secondary ? mix(secondary, "#000000", 0.1) : mix(accent, "#ffffff", 0.35),
+    background: bg,
+    surface: bg === "#ffffff" ? "#faf9f7" : "#ffffff",
+  };
+}
+
+/** Fuentes de cada preset (variables que define el layout de la tienda). */
+export function fontVars(typography: string): Record<string, string> {
+  const key = ["editorial", "modern", "minimal", "elegant", "warm"].includes(typography) ? typography : "editorial";
+  return {
+    "--sf-font-display": `var(--sf-f-${key}-d)`,
+    "--sf-font-body": `var(--sf-f-${key}-b)`,
   };
 }
 
 /** Variables CSS del tema (solo colores ya validados). */
-export function themeStyle(theme: StoreTheme): Record<string, string> {
+export function themeStyle(theme: StoreTheme, typography = "editorial"): Record<string, string> {
   return {
     "--sf-accent": theme.accent,
     "--sf-on-accent": theme.onAccent,
@@ -89,6 +113,9 @@ export function themeStyle(theme: StoreTheme): Record<string, string> {
     "--sf-accent-soft": theme.accentSoft,
     "--sf-cover-from": theme.coverFrom,
     "--sf-cover-to": theme.coverTo,
+    "--sf-bg": theme.background,
+    "--sf-surface": theme.surface,
+    ...fontVars(typography),
   };
 }
 

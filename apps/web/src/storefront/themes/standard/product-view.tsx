@@ -13,7 +13,7 @@ export default function ProductView({ data, links }: ProductProps) {
   const { store, product, category } = data;
   const backHref = category ? `${links.home}${links.home.endsWith("/") ? "" : "/"}?categoria=${encodeURIComponent(category.slug)}` : links.home;
   return (
-    <StoreShell store={store} links={links} preview={data.preview} aside={<OpenBadge store={store} />}>
+    <StoreShell store={store} design={data.design} links={links} preview={data.preview} aside={<OpenBadge store={store} />}>
       <div className="mx-auto max-w-[1200px] px-4 pb-44 pt-5 sm:px-6 lg:pb-0 lg:pt-8">
         <nav aria-label="Ruta" className="mb-5 flex min-w-0 items-center gap-2 text-[13.5px] text-[#6b645c]">
           <Link

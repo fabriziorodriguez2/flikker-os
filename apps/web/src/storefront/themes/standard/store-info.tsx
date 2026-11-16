@@ -29,7 +29,7 @@ export function OpenBadge({ store }: { store: StorefrontStore }) {
 
 function Block({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
   return (
-    <section className="min-w-0 rounded-[22px] bg-white p-5 ring-1 ring-black/[0.05] sm:p-6">
+    <section className="min-w-0 rounded-[22px] bg-[var(--sf-surface)] p-5 ring-1 ring-black/[0.05] sm:p-6">
       <h3 className="flex items-center gap-2 text-[13px] font-semibold uppercase tracking-[0.08em] text-[#6b645c]">
         <span aria-hidden="true" className="text-[var(--sf-accent-ink)]">
           {icon}
@@ -58,14 +58,16 @@ function HoursTable({ title, hours }: { title?: string; hours: NonNullable<Store
 }
 
 /** Horarios, cómo comprar y contacto. Solo lo que el comercio configuró. */
-export default function StoreInfo({ store }: { store: StorefrontStore }) {
+export default function StoreInfo({ store, showContact = true }: { store: StorefrontStore; showContact?: boolean }) {
   const address = addressLine(store);
   const map = mapsUrl(store);
   const tel = store.contact.phone ? telHref(store.contact.phone) : null;
   const deliveryFrom = deliveryFromLabel(store);
   const hasHours = Boolean(store.hours.order || store.hours.pickup || store.hours.delivery);
-  const hasContact = Boolean(address || store.contact.phone || store.contact.email);
-  const hasFulfillment = store.fulfillment.pickup || store.fulfillment.delivery;
+  // Contacto se puede ocultar (C2.5); horarios y condiciones de compra, no.
+  const hasContact = showContact && Boolean(address || store.contact.phone || store.contact.email);
+  const hasFulfillment =
+    store.fulfillment.pickup || store.fulfillment.delivery || Boolean(store.policies.cancellationPolicy);
   if (!hasHours && !hasContact && !hasFulfillment) return null;
 
   return (
@@ -141,6 +143,12 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
                 Pedido mínimo: {formatMoney(store.fulfillment.minOrderAmount, store.currency)}
               </p>
             ) : null}
+            {store.policies.cancellationPolicy ? (
+              <p className="border-t border-black/[0.06] pt-3 text-[13px] text-[#6b645c]">
+                <span className="font-semibold text-[#5e574f]">Cancelaciones: </span>
+                <span className="whitespace-pre-line">{store.policies.cancellationPolicy}</span>
+              </p>
+            ) : null}
             {store.policies.buyerInstructions ? (
               <p className="flex gap-2.5 text-[13.5px] text-[#5e574f]">
                 <Info aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[#6b645c]" />
@@ -188,12 +196,6 @@ export default function StoreInfo({ store }: { store: StorefrontStore }) {
                 <a href={`mailto:${store.contact.email}`} className="min-w-0 break-all underline-offset-4 hover:underline">
                   {store.contact.email}
                 </a>
-              </p>
-            ) : null}
-            {store.policies.cancellationPolicy ? (
-              <p className="border-t border-black/[0.06] pt-3 text-[13px] text-[#6b645c]">
-                <span className="font-semibold text-[#5e574f]">Cancelaciones: </span>
-                <span className="whitespace-pre-line">{store.policies.cancellationPolicy}</span>
               </p>
             ) : null}
           </Block>

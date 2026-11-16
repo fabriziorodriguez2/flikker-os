@@ -20,6 +20,10 @@ export interface ProductProps {
 export interface StorefrontTheme {
   key: string;
   name: string;
+  /** Versión del tema (la API migra las opciones guardadas con versiones viejas). */
+  version: number;
+  /** "all": cualquier tienda; "granted": solo negocios habilitados por Flikker. */
+  access: "all" | "granted";
   Home: ComponentType<HomeProps>;
   Product: ComponentType<ProductProps>;
 }

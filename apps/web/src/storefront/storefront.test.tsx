@@ -30,6 +30,9 @@ import {
   toggleOption,
 } from "./selection";
 import { getStorefrontTheme, themeKeys } from "./themes/registry";
+import { DEFAULT_SETTINGS } from "./design";
+
+const DESIGN = { theme: { key: "standard", version: 1 }, settings: DEFAULT_SETTINGS };
 
 jest.mock("next/navigation", () => ({ useSearchParams: () => null }));
 
@@ -85,6 +88,8 @@ const card = (patch: Partial<StorefrontProductCard> = {}): StorefrontProductCard
 const data = (patch: Partial<StorefrontData> = {}): StorefrontData => ({
   mode: "public",
   store: store(),
+  design: DESIGN,
+  featured: [],
   categories: [{ id: "c1", slug: "cafes", name: "Cafés", description: null }],
   products: [card(), card({ id: "p2", slug: "medialuna", name: "Medialuna", categoryId: null, available: false })],
   preview: null,
@@ -184,7 +189,10 @@ describe("marca: colores del comercio con contraste garantizado", () => {
   it("nada que no sea #rrggbb llega al CSS", () => {
     expect(safeHex("red;}body{x:y")).toBeNull();
     const style = themeStyle(storeTheme({ primary: "url(javascript:x)", secondary: "#zzzzzz" }));
-    expect(Object.values(style).every((v) => /^#[0-9a-f]{6}$/.test(v))).toBe(true);
+    const colors = Object.entries(style).filter(([k]) => !k.startsWith("--sf-font"));
+    expect(colors.every(([, v]) => /^#[0-9a-f]{6}$/.test(v))).toBe(true);
+    // Las fuentes solo apuntan a las variables de los presets.
+    expect(style["--sf-font-display"]).toBe("var(--sf-f-editorial-d)");
     expect(initials("Bar Fraternidad")).toBe("BF");
   });
 });
@@ -242,7 +250,7 @@ describe("links, SEO y temas", () => {
     expect(own.alternates?.canonical).toBe("https://cafelaesquina.flikker.uy");
     const dev = storeMetadata(data(), { storeDomain: "flikker.uy", indexable: false });
     expect(dev.robots).toEqual({ index: false, follow: false });
-    const product: StorefrontProductData = { store: store(), product: detail(), category: null, preview: null, ordering: { enabled: false } };
+    const product: StorefrontProductData = { store: store(), design: DESIGN, product: detail(), category: null, preview: null, ordering: { enabled: false } };
     expect(productMetadata(product, { storeDomain: "flikker.uy", indexable: true }).alternates?.canonical).toBe(
       "https://cafelaesquina.flikker.uy/p/latte",
     );
@@ -252,7 +260,7 @@ describe("links, SEO y temas", () => {
   });
 
   it("una clave de tema desconocida cae en la estándar", () => {
-    expect(themeKeys()).toEqual(["standard"]);
+    expect(themeKeys()).toEqual(["standard", "atelier"]);
     expect(getStorefrontTheme("inexistente").key).toBe("standard");
     expect(getStorefrontTheme("__proto__").key).toBe("standard");
   });
@@ -306,6 +314,7 @@ describe("tema estándar (render)", () => {
   it("detalle: variantes y opciones agotadas deshabilitadas, reglas visibles y ningún botón de compra", () => {
     const product: StorefrontProductData = {
       store: store(),
+      design: DESIGN,
       product: detail(),
       category: { slug: "cafes", name: "Cafés" },
       preview: null,

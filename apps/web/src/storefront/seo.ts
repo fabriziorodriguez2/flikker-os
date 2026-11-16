@@ -70,7 +70,14 @@ export function productJsonLd(data: StorefrontProductData, storeDomain: string):
   const { store, product } = data;
   const url = store.subdomain ? canonicalUrl(store.subdomain, storeDomain, `/p/${product.slug}`) : undefined;
   const images = product.images.map((i) => largest(i)?.url).filter(isAbsolute);
-  const availability = product.available ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
+  // Mientras no se puede comprar online (hasta C3), no se declara disponibilidad
+  // de compra: sería prometer algo que la tienda todavía no ofrece.
+  const canOrder = data.ordering.enabled;
+  const availability = canOrder
+    ? product.available
+      ? "https://schema.org/InStock"
+      : "https://schema.org/OutOfStock"
+    : undefined;
   const offers = product.priceTo
     ? {
         "@type": "AggregateOffer",
@@ -79,7 +86,7 @@ export function productJsonLd(data: StorefrontProductData, storeDomain: string):
         highPrice: product.priceTo,
         availability,
       }
-    : { "@type": "Offer", priceCurrency: product.currency, price: product.price, availability, url };
+    : { "@type": "Offer", priceCurrency: product.currency, price: product.price, availability, url: canOrder ? url : undefined };
   const json = {
     "@context": "https://schema.org",
     "@type": "Product",

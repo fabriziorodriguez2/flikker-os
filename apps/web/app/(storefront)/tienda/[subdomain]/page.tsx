@@ -24,6 +24,6 @@ export default async function PublicStorePage({ params }: Params) {
   const { subdomain } = await params;
   const data = await getPublicStore(subdomain);
   if (!data) notFound();
-  const theme = getStorefrontTheme();
+  const theme = getStorefrontTheme(data.design.theme.key);
   return <theme.Home data={data} links={publicLinks(subdomain, await isOnStoreHost(subdomain))} />;
 }

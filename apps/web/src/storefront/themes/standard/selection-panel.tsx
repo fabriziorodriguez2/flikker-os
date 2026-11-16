@@ -65,7 +65,7 @@ export default function SelectionPanel({
                       ? "cursor-not-allowed bg-black/[0.03] text-[#a39a90] ring-black/[0.06]"
                       : checked
                         ? "bg-[var(--sf-accent)] text-[var(--sf-on-accent)] ring-[var(--sf-accent)]"
-                        : "bg-white text-[#2b2620] ring-black/[0.1] hover:ring-black/25"
+                        : "bg-[var(--sf-surface)] text-[#2b2620] ring-black/[0.1] hover:ring-black/25"
                   }`}
                 >
                   <input
@@ -105,7 +105,7 @@ export default function SelectionPanel({
               </span>
             </legend>
             {g.description ? <p className="mt-1 text-[13.5px] text-[#6b645c]">{g.description}</p> : null}
-            <div className="mt-3 divide-y divide-black/[0.06] overflow-hidden rounded-[18px] bg-white ring-1 ring-black/[0.07]">
+            <div className="mt-3 divide-y divide-black/[0.06] overflow-hidden rounded-[18px] bg-[var(--sf-surface)] ring-1 ring-black/[0.07]">
               {g.options.map((o) => {
                 const checked = chosen.includes(o.id);
                 const disabled = !o.available || (!checked && full);
@@ -135,7 +135,7 @@ export default function SelectionPanel({
                           ? "border-[var(--sf-accent)] bg-[var(--sf-accent)] text-[var(--sf-on-accent)]"
                           : disabled
                             ? "border-black/10 bg-black/[0.03]"
-                            : "border-black/25 bg-white"
+                            : "border-black/25 bg-[var(--sf-surface)]"
                       }`}
                     >
                       {checked ? (
@@ -162,7 +162,7 @@ export default function SelectionPanel({
       })}
 
       {/* Resumen: fijo abajo en el celular, al pie del panel en escritorio. */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-[#fbfaf8]/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-md lg:static lg:z-auto lg:mt-2 lg:rounded-[22px] lg:border-0 lg:bg-white lg:p-5 lg:ring-1 lg:ring-black/[0.07] lg:backdrop-blur-none">
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-[var(--sf-bg)]/95 px-4 pb-[max(env(safe-area-inset-bottom),12px)] pt-3 backdrop-blur-md lg:static lg:z-auto lg:mt-2 lg:rounded-[22px] lg:border-0 lg:bg-[var(--sf-surface)] lg:p-5 lg:ring-1 lg:ring-black/[0.07] lg:backdrop-blur-none">
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-4 lg:block">
           <div className="min-w-0">
             <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#6b645c]">

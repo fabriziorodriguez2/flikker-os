@@ -2,7 +2,14 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import PoweredByFlikker from "@/components/ui/powered-by-flikker";
 import { initials, storeTheme, themeStyle } from "../../brand";
-import { brandSrc, type StorefrontLinks, type StorefrontPreviewInfo, type StorefrontStore } from "../../contract";
+import { BACKGROUNDS } from "../../design";
+import {
+  brandSrc,
+  type StorefrontDesign,
+  type StorefrontLinks,
+  type StorefrontPreviewInfo,
+  type StorefrontStore,
+} from "../../contract";
 
 /** Logo del comercio o, si no tiene, sus iniciales sobre su color. */
 export function StoreLogo({
@@ -19,7 +26,7 @@ export function StoreLogo({
   const src = brandSrc(links, "logo", store.logo);
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[30%] bg-white ring-1 ring-black/[0.06] ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[30%] bg-[var(--sf-surface)] ring-1 ring-black/[0.06] ${className}`}
       style={{ width: size, height: size }}
     >
       {src ? (
@@ -65,32 +72,37 @@ function PreviewBanner({ preview }: { preview: StorefrontPreviewInfo }) {
  */
 export default function StoreShell({
   store,
+  design,
   links,
   preview,
   children,
   aside,
 }: {
   store: StorefrontStore;
+  /** C2.5 — fondo y tipografía elegidos por el comercio. */
+  design: StorefrontDesign;
   links: StorefrontLinks;
   preview: StorefrontPreviewInfo | null;
   children: ReactNode;
   /** Algo fijo arriba a la derecha del encabezado (por ejemplo, abierto/cerrado). */
   aside?: ReactNode;
 }) {
-  const theme = storeTheme(store.colors);
+  const theme = storeTheme(store.colors, BACKGROUNDS[design.settings.background] ?? BACKGROUNDS.cream);
   return (
     <div
-      style={themeStyle(theme)}
-      className="sf-root flex min-h-screen flex-col bg-[#fbfaf8] font-[family-name:var(--sf-font-body)] text-[#1a1714] antialiased"
+      style={themeStyle(theme, design.settings.typography)}
+      data-theme-key={design.theme.key}
+      data-cards={design.settings.cards}
+      className="sf-root flex min-h-screen flex-col bg-[var(--sf-bg)] font-[family-name:var(--sf-font-body)] text-[#1a1714] antialiased"
     >
       <a
         href="#contenido"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-[var(--sf-surface)] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:shadow-lg"
       >
         Ir al contenido
       </a>
       {preview ? <PreviewBanner preview={preview} /> : null}
-      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-[#fbfaf8]/85 backdrop-blur-md supports-[backdrop-filter]:bg-[#fbfaf8]/70">
+      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-[var(--sf-bg)]/85 backdrop-blur-md supports-[backdrop-filter]:bg-[var(--sf-bg)]/70">
         <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-3 px-4 sm:px-6">
           <Link
             href={links.home}

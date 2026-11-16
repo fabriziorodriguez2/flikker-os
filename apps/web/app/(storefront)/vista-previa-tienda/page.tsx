@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { getPreviewStore } from "@/src/storefront/data";
 import { previewLinks } from "@/src/storefront/links";
 import { NOINDEX } from "@/src/storefront/seo";
-import { getStorefrontTheme } from "@/src/storefront/themes/registry";
+import PreviewBridge from "@/src/storefront/preview-bridge";
 import PreviewUnavailable from "./preview-unavailable";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,6 @@ export const metadata: Metadata = { ...NOINDEX, title: "Vista previa de tu tiend
 export default async function StorePreviewPage() {
   const result = await getPreviewStore();
   if (!result.ok) return <PreviewUnavailable failure={result} />;
-  const theme = getStorefrontTheme();
-  return <theme.Home data={result.data} links={previewLinks()} />;
+  // Cliente: aplica en vivo los cambios en edición que manda Commerce → Diseño.
+  return <PreviewBridge kind="home" data={result.data} links={previewLinks()} />;
 }

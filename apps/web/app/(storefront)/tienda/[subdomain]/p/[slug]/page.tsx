@@ -20,7 +20,7 @@ export default async function PublicProductPage({ params }: Params) {
   const { subdomain, slug } = await params;
   const data = await getPublicProduct(subdomain, slug);
   if (!data) notFound();
-  const theme = getStorefrontTheme();
+  const theme = getStorefrontTheme(data.design.theme.key);
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: productJsonLd(data, COMMERCE_STORE_DOMAIN) }} />
