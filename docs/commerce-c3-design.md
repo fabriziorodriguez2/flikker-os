@@ -1,6 +1,6 @@
 # Flikker Commerce — C3: carrito, checkout y pedidos (diseño técnico)
 
-Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito) en desarrollo; C3.2 a C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
+Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito) implementado: solo en la vista previa privada, en modo demostración; C3.2 a C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
 
 Principios que guían todo el diseño:
 
