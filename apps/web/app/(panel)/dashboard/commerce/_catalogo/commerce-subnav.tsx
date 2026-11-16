@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Eye } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 const TABS = [
@@ -10,11 +11,12 @@ const TABS = [
   { href: "/dashboard/commerce/adicionales", label: "Adicionales" },
 ];
 
-/** Navegación interna de Commerce: tienda, productos y categorías. */
+/** Navegación interna de Commerce, con acceso a la vista previa de la tienda. */
 export default function CommerceSubnav() {
   const pathname = usePathname() ?? "";
   return (
-    <nav aria-label="Secciones de la tienda" className="-mx-1 overflow-x-auto">
+    <div className="flex items-end gap-3">
+    <nav aria-label="Secciones de la tienda" className="-mx-1 min-w-0 flex-1 overflow-x-auto">
       <ul className="flex min-w-max gap-1 border-b border-[color:var(--panel-border)] px-1">
         {TABS.map((tab) => {
           const active = tab.exact ? pathname === tab.href : pathname.startsWith(tab.href);
@@ -36,5 +38,15 @@ export default function CommerceSubnav() {
         })}
       </ul>
     </nav>
+      <Link
+        href="/dashboard/commerce/vista-previa"
+        aria-current={pathname.startsWith("/dashboard/commerce/vista-previa") ? "page" : undefined}
+        className="mb-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--panel-radius-control)] border border-[color:var(--panel-border)] bg-[color:var(--panel-surface)] px-3 text-sm font-semibold text-[color:var(--panel-text)] hover:border-[color:var(--panel-border-strong)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[color:var(--panel-focus-ring)]"
+      >
+        <Eye className="h-4 w-4" aria-hidden="true" />
+        <span className="hidden sm:inline">Vista previa de mi tienda</span>
+        <span className="sm:hidden">Vista previa</span>
+      </Link>
+    </div>
   );
 }

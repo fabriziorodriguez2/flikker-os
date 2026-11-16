@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CircleAlert, Pencil } from "lucide-react";
+import { CircleAlert, Eye, Pencil } from "lucide-react";
 import Card from "@/components/ui/card";
 import { statusLabel, type CommerceView } from "./commerce-view";
 
@@ -20,6 +20,14 @@ export default function CommerceAdmin({ view }: { view: CommerceView }) {
             {statusLabel(view.status)}
           </p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <Link
+          href="/dashboard/commerce/vista-previa"
+          className="inline-flex h-9 items-center gap-2 rounded-[var(--panel-radius-control)] bg-[color:var(--panel-accent)] px-3.5 text-sm font-semibold text-white hover:opacity-90"
+        >
+          <Eye className="h-4 w-4" aria-hidden="true" />
+          Vista previa de mi tienda
+        </Link>
         <Link
           href="/dashboard/commerce/configurar"
           className="inline-flex h-9 items-center gap-2 rounded-[var(--panel-radius-control)] border border-[color:var(--panel-border)] bg-[color:var(--panel-surface)] px-3.5 text-sm font-semibold text-[color:var(--panel-text)] hover:border-[color:var(--panel-border-strong)]"
@@ -27,6 +35,7 @@ export default function CommerceAdmin({ view }: { view: CommerceView }) {
           <Pencil className="h-4 w-4" aria-hidden="true" />
           Editar configuración
         </Link>
+        </div>
       </Card>
 
       <Card variant="muted">
