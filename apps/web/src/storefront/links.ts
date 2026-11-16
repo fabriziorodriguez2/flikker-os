@@ -18,6 +18,8 @@ export function publicLinks(subdomain: string, onStoreHost: boolean): Storefront
     checkout: `${base}/checkout`,
     checkoutQuote: `/api/storefront/${subdomain}/checkout/quote`,
     checkoutAddress: `/api/storefront/${subdomain}/checkout/address`,
+    checkoutPlace: `/api/storefront/${subdomain}/checkout/place`,
+    ordersPanel: null,
   };
 }
 
@@ -32,6 +34,8 @@ export function previewLinks(): StorefrontLinks {
     checkout: "/vista-previa-tienda/checkout",
     checkoutQuote: "/api/proxy/commerce/storefront/preview/checkout/quote",
     checkoutAddress: "/api/proxy/commerce/storefront/preview/checkout/address",
+    checkoutPlace: "/api/proxy/commerce/storefront/preview/checkout/place",
+    ordersPanel: "/dashboard/commerce/pedidos",
   };
 }
 

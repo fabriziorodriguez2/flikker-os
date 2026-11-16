@@ -107,7 +107,7 @@ function quote(patch: Partial<CheckoutQuote> = {}): CheckoutQuote {
     delivery: {
       status: "COVERED",
       neighborhood: { id: "mvd-08", name: "Pocitos" },
-      zone: { name: "Pocitos", etaMinMinutes: 30, etaMaxMinutes: 45 },
+      zone: { id: "zone-1", name: "Pocitos", etaMinMinutes: 30, etaMaxMinutes: 45 },
       fee: "80.00",
       freeShippingFrom: "1500.00",
       freeShippingApplied: false,
@@ -268,9 +268,9 @@ describe("checkout — pasos", () => {
 describe("checkout — pantallas", () => {
   const noop = () => undefined;
 
-  it("resumen: todo lo que se compra, comercio, condiciones y confirmar deshabilitado", () => {
+  it("resumen: todo lo que se compra, comercio y condiciones; sin pedidos habilitados, confirmar deshabilitado", () => {
     const html = renderToStaticMarkup(
-      <ReviewStep quote={quote()} form={FORM} setForm={noop} go={noop} ups={false} onAcceptPrices={noop} fresh busy={false} />,
+      <ReviewStep quote={quote({ demo: false })} form={FORM} setForm={noop} go={noop} ups={false} onAcceptPrices={noop} fresh busy={false} />,
     );
     expect(html).toContain("Benito Blanco 1000 · Apto 302");
     expect(html).toContain("Barrio Pocitos");
@@ -283,7 +283,7 @@ describe("checkout — pantallas", () => {
     expect(html).toContain("Podés cancelar sin costo");
     expect(html).toContain("Descargar las condiciones");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Confirmar pedido · Próximamente<\/button>/);
-    expect(html).toContain("En la demostración no se crean pedidos ni se cobra");
+    expect(html).toContain("Muy pronto vas a poder confirmar tu pedido");
     // Promociones: casilla de WhatsApp desmarcada; sin email no hay casilla de email.
     const boxes = html.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
     expect(boxes).toHaveLength(1);

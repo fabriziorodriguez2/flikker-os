@@ -11,6 +11,7 @@ import {
   Bike,
   Check,
   ChevronDown,
+  CircleCheck,
   CreditCard,
   Download,
   MapPin,
@@ -27,6 +28,7 @@ import type {
   CheckoutQuote,
   FulfillmentMode,
   PaymentMethodCode,
+  PlacedOrder,
   StorefrontLinks,
   StorefrontStore,
 } from "../contract";
@@ -48,6 +50,8 @@ import {
 } from "./checkout-form";
 import { useCheckoutQuote } from "./use-checkout-quote";
 import { termsText } from "./terms";
+import { canConfirm, paymentLabel } from "./place-order";
+import { usePlaceOrder, type PlaceState } from "./use-place-order";
 
 const DeliveryMap = dynamic(() => import("./delivery-map"), {
   ssr: false,
@@ -261,6 +265,58 @@ export function Summary({ quote, currency, busy, links }: { quote: CheckoutQuote
   );
 }
 
+/** Pedido confirmado. Sin datos personales en pantalla ni en la URL. */
+export function OrderPlaced({ order, store, links }: { order: PlacedOrder; store: StorefrontStore; links: StorefrontLinks }) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => headingRef.current?.focus(), []);
+  const readyAt = order.estimatedReadyAt
+    ? new Intl.DateTimeFormat("es-UY", { hour: "2-digit", minute: "2-digit", timeZone: store.timezone || undefined }).format(new Date(order.estimatedReadyAt))
+    : null;
+  return (
+    <div className="mx-auto max-w-[620px] px-4 py-12 sm:py-16">
+      <div className="rounded-[24px] bg-[var(--sf-surface)] p-6 text-center ring-1 ring-black/[0.07] sm:p-8">
+        <CircleCheck className="mx-auto h-12 w-12 text-[var(--sf-accent)]" aria-hidden="true" />
+        <h1 ref={headingRef} tabIndex={-1} className="mt-4 sf-display text-[26px] font-semibold tracking-[-0.02em] focus:outline-none sm:text-[30px]">
+          {order.test ? `Pedido de prueba #${order.number} creado` : `¡Listo! Tu pedido #${order.number} está confirmado`}
+        </h1>
+        <p className="mx-auto mt-2 max-w-[44ch] text-[15px] text-[#5e574f]">
+          {order.test
+            ? "Ya está en Commerce → Pedidos, esperando que lo aceptes. No se cobró nada ni se le avisó a nadie."
+            : `${store.name} tiene que aceptarlo. Te va a avisar por el celular que dejaste.`}
+        </p>
+        <dl className="mx-auto mt-6 grid max-w-[360px] gap-2 text-left text-[14px]">
+          <div className="flex justify-between gap-3">
+            <dt className="text-[#6b645c]">Número</dt>
+            <dd className="font-semibold tabular-nums">#{order.number}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-[#6b645c]">Total</dt>
+            <dd className="font-semibold tabular-nums">{formatMoney(order.total, order.currency)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-[#6b645c]">Pago</dt>
+            <dd>{paymentLabel(order.paymentMethod)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-[#6b645c]">{order.fulfillment === "PICKUP" ? "Retiro" : "Entrega"}</dt>
+            <dd>{readyAt ? `Estimado ${readyAt}` : "Lo antes posible"}</dd>
+          </div>
+        </dl>
+        <div className="mt-7 flex flex-col items-center justify-center gap-2 sm:flex-row">
+          {order.test && links.ordersPanel ? (
+            <a href={`${links.ordersPanel}?pedido=${order.id}`} className={primary}>
+              Gestionarlo en Pedidos
+            </a>
+          ) : null}
+          <Link href={links.home} className={secondary}>
+            Volver a la tienda
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function hoursText(hours: { open: string; close: string }[]): string {
   return hours.length ? hours.map((h) => `${h.open} a ${h.close}`).join(" y ") : "Hoy no abre";
 }
@@ -309,7 +365,11 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
   const { quote, status, error, fresh, retry } = useCheckoutQuote(links.checkoutQuote, state ?? { v: 1, lines: [], updatedAt: 0 }, payload, enabled);
   const busy = enabled && !fresh && status !== "error";
   const currency = quote?.currency ?? store.currency;
+  const placement = usePlaceOrder(links.checkoutPlace);
 
+  if (placement.state.status === "placed") {
+    return <OrderPlaced order={placement.state.order} store={store} links={links} />;
+  }
   if (!cart) return null;
   if (!cart.ready) {
     return <div className="mx-auto h-[60vh] max-w-[1100px] animate-pulse px-4 py-10" aria-busy="true" aria-label="Cargando tu carrito" />;
@@ -371,7 +431,7 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="sf-display text-[28px] font-semibold tracking-[-0.02em] sm:text-[32px]">Finalizar compra</h1>
         {quote?.demo ? (
-          <span className="rounded-full bg-amber-100 px-3 py-1 text-[12.5px] font-semibold text-amber-900">Demostración: no se crean pedidos</span>
+          <span className="rounded-full bg-amber-100 px-3 py-1 text-[12.5px] font-semibold text-amber-900">Vista previa: pedidos de prueba</span>
         ) : null}
       </div>
       <div className="mt-4">
@@ -625,7 +685,29 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
             ) : null}
 
             {step === 5 && quote ? (
-              <ReviewStep quote={quote} form={form} setForm={setForm} go={go} ups={ups.length > 0} onAcceptPrices={cart.acceptPrices} fresh={fresh} busy={busy} />
+              <ReviewStep
+                quote={quote}
+                form={form}
+                setForm={setForm}
+                go={go}
+                ups={ups.length > 0}
+                onAcceptPrices={cart.acceptPrices}
+                fresh={fresh}
+                busy={busy}
+                placeState={placement.state}
+                onPlace={async () => {
+                  if (!payload) return;
+                  const order = await placement.place({ ...payload, acceptedQuoteHash: quote.quoteHash });
+                  if (order) {
+                    // El carrito ya es un pedido: se vacía (sin datos personales guardados).
+                    cart.clear();
+                  } else {
+                    // Algo cambió (precio, stock, horario): se vuelve a cotizar y la persona
+                    // acepta el total nuevo antes de reintentar.
+                    retry();
+                  }
+                }}
+              />
             ) : null}
 
             {step > 1 && !quote ? <p className="mt-4 text-[14px] text-[#5e574f]">Calculando…</p> : null}
@@ -924,6 +1006,8 @@ export function ReviewStep({
   onAcceptPrices,
   fresh,
   busy,
+  placeState = { status: "idle" },
+  onPlace,
 }: {
   quote: CheckoutQuote;
   form: CheckoutForm;
@@ -933,12 +1017,17 @@ export function ReviewStep({
   onAcceptPrices: () => void;
   fresh: boolean;
   busy: boolean;
+  placeState?: PlaceState;
+  onPlace?: () => void;
 }) {
   const id = useId();
   // Total que vio al llegar al resumen: si después cambia, se avisa.
   const [shownHash, setShownHash] = useState<string | null>(fresh ? quote.quoteHash : null);
   if (fresh && !shownHash) setShownHash(quote.quoteHash);
   const changed = Boolean(shownHash && fresh && quote.quoteHash !== shownHash);
+  const placing = placeState.status === "placing";
+  const failure = placeState.status === "failed" ? placeState.failure : null;
+  const confirmable = Boolean(onPlace) && canConfirm({ quote, fresh, priceUps: ups, totalChangedUnseen: changed, placing });
 
   const s = quote.store;
   const w = quote.legal.withdrawal;
@@ -969,10 +1058,10 @@ export function ReviewStep({
         </Notice>
       ) : null}
       {changed ? (
-        <Notice>
+        <Notice role="alert">
           El total cambió mientras revisabas (precio, disponibilidad o envío): ahora es {formatMoney(quote.totals.total, quote.currency)}.{" "}
           <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setShownHash(quote.quoteHash)}>
-            Entendido
+            Acepto el total nuevo
           </button>
         </Notice>
       ) : null}
@@ -1114,15 +1203,31 @@ export function ReviewStep({
             {formatMoney(quote.totals.total, quote.currency)}
           </span>
         </div>
-        <button type="button" disabled aria-describedby={`${id}-soon`} className={`${primary} w-full`}>
-          {quote.placeOrderLabel}
+        {failure ? (
+          <Notice tone="error" role="alert">
+            {failure.message}
+          </Notice>
+        ) : null}
+        <button
+          type="button"
+          disabled={!confirmable}
+          aria-describedby={`${id}-soon`}
+          aria-busy={placing}
+          onClick={onPlace}
+          className={`${primary} w-full`}
+        >
+          {placing ? "Confirmando…" : failure?.retryable ? "Reintentar" : quote.placeOrderLabel}
         </button>
         <p id={`${id}-soon`} className="text-center text-[13px] text-[#5e574f]">
-          {quote.ready && !ups
-            ? quote.demo
-              ? "Todo está listo. En la demostración no se crean pedidos ni se cobra: confirmar llega en la próxima etapa."
-              : "Todo está listo. Muy pronto vas a poder confirmar tu pedido."
-            : "Revisá lo marcado arriba para poder confirmar."}
+          {!quote.ready || ups
+            ? "Revisá lo marcado arriba para poder confirmar."
+            : changed
+              ? "Aceptá el total nuevo para confirmar."
+              : !quote.canPlaceOrder
+                ? "Todo está listo. Muy pronto vas a poder confirmar tu pedido."
+                : quote.demo
+                  ? "Es un pedido de prueba: aparece en Commerce → Pedidos para que lo gestiones. No se cobra ni se le avisa a nadie."
+                  : "Al confirmar, el comercio recibe tu pedido. El pago se hace como elegiste."}
         </p>
         <button type="button" onClick={() => go(4)} className={`${secondary} justify-self-start`}>
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />

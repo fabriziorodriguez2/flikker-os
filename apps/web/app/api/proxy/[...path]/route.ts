@@ -97,6 +97,13 @@ async function handler(
     headers["x-business-id"] = effectiveBusinessId;
   }
 
+  // C3.3 — Confirmar un pedido: la clave de idempotencia del navegador viaja
+  // tal cual (la API valida el formato). Nada más se reenvía del cliente.
+  const idempotencyKey = request.headers.get("Idempotency-Key");
+  if (idempotencyKey && /^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) {
+    headers["Idempotency-Key"] = idempotencyKey;
+  }
+
   const body =
     request.method !== "GET" && request.method !== "HEAD"
       ? await request.arrayBuffer()

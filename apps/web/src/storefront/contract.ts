@@ -234,6 +234,30 @@ export interface StorefrontLinks {
   checkoutQuote: string;
   /** C3.2 — Búsqueda de la dirección de entrega (POST). */
   checkoutAddress: string;
+  /** C3.3 — Confirmar el pedido (POST, con encabezado Idempotency-Key). */
+  checkoutPlace: string;
+  /** C3.3 — Vista previa: dónde ver el pedido de prueba en el panel. */
+  ordersPanel: string | null;
+}
+
+/** C3.3 — Respuesta de "Confirmar pedido". Sin datos personales. */
+export interface PlacedOrder {
+  id: string;
+  number: number;
+  status: string;
+  paymentStatus: string;
+  paymentMethod: PaymentMethodCode;
+  fulfillment: FulfillmentMode;
+  total: string;
+  currency: string;
+  placedAt: string;
+  estimatedReadyAt: string | null;
+  test: boolean;
+}
+
+export interface PlaceOrderResult {
+  replayed: boolean;
+  order: PlacedOrder;
 }
 
 export const productHref = (links: StorefrontLinks, slug: string) => `${links.productBase}/${encodeURIComponent(slug)}`;
@@ -295,7 +319,7 @@ export type DeliveryStatus = "NEEDS_ADDRESS" | "NEEDS_CONFIRMATION" | "COVERED" 
 export interface CheckoutQuote {
   version: number;
   demo: boolean;
-  canPlaceOrder: false;
+  canPlaceOrder: boolean;
   placeOrderLabel: string;
   ready: boolean;
   quotedAt: string;
@@ -326,7 +350,7 @@ export interface CheckoutQuote {
   delivery: {
     status: DeliveryStatus;
     neighborhood: { id: string; name: string } | null;
-    zone: { name: string; etaMinMinutes: number | null; etaMaxMinutes: number | null } | null;
+    zone: { id: string; name: string; etaMinMinutes: number | null; etaMaxMinutes: number | null } | null;
     fee: string | null;
     freeShippingFrom: string | null;
     freeShippingApplied: boolean;
