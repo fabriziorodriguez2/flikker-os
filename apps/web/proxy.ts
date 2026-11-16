@@ -1,6 +1,16 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, SESSION_COOKIE_MAX_AGE } from '@/lib/auth';
+import {
+  hostConfigFromEnv,
+  isPassthroughPath,
+  resolveStoreHost,
+  storeRewritePath,
+} from '@/src/storefront/host';
+
+/** Lo pone SOLO este proxy al reescribir un host de tiendas (ver storefront/data.ts). */
+const STORE_HOST_HEADER = 'x-flikker-storefront';
+const STORE_HOST_CONFIG = hostConfigFromEnv(process.env);
 
 const API_URL = process.env.API_URL ?? 'http://localhost:3000';
 
@@ -76,7 +86,36 @@ function forwardHeaders(request: NextRequest, cookieOverride?: string) {
     if (host) requestHeaders.set('x-forwarded-host', host);
   }
   if (cookieOverride) requestHeaders.set('cookie', cookieOverride);
+  // Nadie de afuera puede hacerse pasar por un host de tiendas.
+  requestHeaders.delete(STORE_HOST_HEADER);
   return requestHeaders;
+}
+
+/**
+ * C2.4 — Pedido a `{sub}.flikker.uy`: se reescribe a la tienda pública.
+ *  - El host sale SOLO del encabezado `Host` (no de `X-Forwarded-Host`).
+ *  - Todo lo que no es de la tienda (panel, login, /api del panel) queda en
+ *    404, porque se reescribe dentro de `/tienda/{sub}`.
+ *  - Sin cookies hacia adentro: la tienda nunca ve una sesión del panel.
+ */
+function storefrontResponse(request: NextRequest, subdomain: string) {
+  const headers = new Headers(request.headers);
+  headers.delete('cookie');
+  headers.delete(STORE_HOST_HEADER);
+  const { pathname, search } = request.nextUrl;
+  if (isPassthroughPath(pathname)) {
+    return NextResponse.next({ request: { headers } });
+  }
+  headers.set(STORE_HOST_HEADER, subdomain);
+  const target = new URL(storeRewritePath(subdomain, pathname) + search, request.url);
+  return NextResponse.rewrite(target, { request: { headers } });
+}
+
+function notFoundResponse() {
+  return new NextResponse('Not found', {
+    status: 404,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex' },
+  });
 }
 
 /**
@@ -94,10 +133,16 @@ function buildCookieHeader(request: NextRequest, sessionValue: string): string {
 }
 
 export async function proxy(request: NextRequest) {
+  const storeHost = resolveStoreHost(request.headers.get('host'), STORE_HOST_CONFIG);
+  if (storeHost.kind === 'invalid') return notFoundResponse();
+  if (storeHost.kind === 'store') return storefrontResponse(request, storeHost.subdomain);
+
   const sessionRaw = request.cookies.get(SESSION_COOKIE)?.value;
   const { pathname } = request.nextUrl;
 
-  const isDashboard = pathname.startsWith('/dashboard');
+  // El panel y la vista previa de la tienda (misma sesión, mismo dominio).
+  const isDashboard =
+    pathname.startsWith('/dashboard') || pathname.startsWith('/vista-previa-tienda');
   const session = parseSession(sessionRaw);
 
   // Only protect dashboard routes from unauthenticated access.
@@ -179,5 +224,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*'],
+  // Todo menos los estáticos de Next: los hosts de tiendas se resuelven acá.
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 };
