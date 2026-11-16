@@ -1,6 +1,6 @@
 # Flikker Commerce — C3: carrito, checkout y pedidos (diseño técnico)
 
-Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito) y C3.2 (checkout y cotización final) implementados: solo en la vista previa privada, en modo demostración, sin crear pedidos ni cobrar; C3.3 a C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
+Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito), C3.2 (checkout y cotización final) y C3.3 (motor de pedidos y Commerce → Pedidos) implementados. Los pedidos solo se crean desde la vista previa privada, marcados como de prueba; la tienda pública sigue sin vender (`PUBLIC_CART_ENABLED` apagado) y no se cobra nada. C3.4 y C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
 
 Principios que guían todo el diseño:
 
@@ -239,6 +239,15 @@ Los pasos, en este orden:
 
 ## 4. Motor de pedidos (C3.3)
 
+> **Implementado (2026-11-16).** Código en `apps/api/src/modules/commerce/orders/`; migración `20261218090000_commerce_orders` (solo local). Diferencias con el diseño de abajo, todas a pedido del producto:
+> - **Retiro y delivery no comparten el estado final operativo:** `PICKED_UP` (retiro) y `DELIVERED` (delivery) en lugar de un único `FULFILLED`. El "estado de entrega" de un delivery se deriva del estado del pedido (no es un tercer estado que se pueda desincronizar).
+> - **Estados de pago** según lo pedido: `PENDING` (también el efectivo sin cobrar), `PROCESSING`, `PAID`, `FAILED`, `REFUND_PENDING`, `REFUNDED` y `VOIDED` (cerrado sin cobro, nada que devolver). `PENDING_OFFLINE`, `EXPIRED` y `PARTIALLY_REFUNDED` del diseño no se usan: el medio de pago ya dice si es efectivo.
+> - **Idempotencia en una tabla propia** (`commerce_idempotency_keys`, por negocio + operación + clave) que se reclama al EMPEZAR la transacción. Con la clave solo en el pedido, un reintento simultáneo podía chocar primero con el stock (la unidad ya tomada por su gemelo) y responder "agotado" en vez de devolver el mismo pedido.
+> - **Outbox de eventos de dominio** (`commerce_order_outbox`) ya en C3.3, con `dedupe_key` única; las notificaciones de C3.4 lo consumen. `CommerceOrderNotification`, `CommerceOrderClaim` y `CommercePushSubscription` siguen para C3.4.
+> - **Solicitudes del comprador** (`commerce_order_requests`): el modelo, la decisión del comercio (aceptar / rechazar con motivo) y el contrato `OrdersService.openRequest` están hechos; el canal para que el comprador las cree (seguimiento y botón de arrepentimiento) llega en C3.4.
+> - **Pago online:** solo un proveedor SIMULADO, para probar pagos tardíos, duplicados y montos distintos. Exige `COMMERCE_PAYMENTS_SIMULATED=1`, la API no arranca si se activa con `NODE_ENV=production` y no tiene ningún endpoint HTTP. Sin él, Mercado Pago sigue "Próximamente".
+> - **Pedidos de prueba:** la vista previa del dueño crea pedidos reales del motor, marcados `test = true` (nunca suman fidelización ni cuentan como clientes).
+
 ### 4.1 Modelo de datos
 
 Todo es nuevo y aditivo. Los nombres de tabla van en `snake_case`, como el resto. Los importes son `Decimal(12,2)` y siempre viajan como texto.
@@ -349,7 +358,7 @@ Una solicitud **nunca se rechaza sola**: siempre la decide una persona del comer
 |---|---|---|
 | C3.1 | — | Sin base de datos |
 | C3.2 | `20261217090000_commerce_checkout` (hecha, solo local) | Valor `COMMERCE_CHECKOUT` en `ConsentSource`; `payment_methods`; `orders_paused_at/until/reason` |
-| C3.3 | `…_commerce_orders` | Pedidos, líneas, eventos, reservas, pagos, solicitudes, columnas nuevas de la tienda (número de pedido, plazos) y enums |
+| C3.3 | `20261218090000_commerce_orders` (hecha, solo local) | Pedidos, líneas, historial, outbox, reservas, pagos, claves de idempotencia, solicitudes, enums y columnas de la tienda (`next_order_number`, `acceptance_timeout_minutes`, `attention_alert_minutes`, `operators_can_confirm_cash`), con `CHECK` de montos y cantidades |
 | C3.4 | `…_commerce_order_notifications` | Outbox, suscripciones push y reclamos de compras de invitado |
 | C3.5 | `…_commerce_payment_events` | Registro de webhooks, para dejarlo listo para C4 |
 
@@ -362,6 +371,26 @@ Una solicitud **nunca se rechaza sola**: siempre la decide una persona del comer
 - La foto de una línea se muestra si el producto todavía existe; si no, la línea se ve igual, sin foto.
 
 ### 4.3 Máquinas de estado
+
+> **Tal como quedó implementado** (`orders/order-state.ts`, probado con la tabla completa de estados × acciones):
+>
+> | Acción | Desde | Hacia | Modalidad | Roles | Motivo |
+> |---|---|---|---|---|---|
+> | Aceptar | Nuevo (`PENDING_ACCEPTANCE`) | `ACCEPTED` | ambas | OWNER, ADMIN, OPERATOR | — |
+> | Rechazar | `PENDING_ACCEPTANCE` | `REJECTED` | ambas | OWNER, ADMIN, OPERATOR | obligatorio |
+> | Empezar a preparar | `ACCEPTED` | `PREPARING` | ambas | OWNER, ADMIN, OPERATOR | — |
+> | Listo para retirar | `ACCEPTED`, `PREPARING` | `READY_FOR_PICKUP` | retiro | OWNER, ADMIN, OPERATOR | — |
+> | Salió para entregar | `ACCEPTED`, `PREPARING` | `OUT_FOR_DELIVERY` | delivery | OWNER, ADMIN, OPERATOR | — |
+> | Lo retiró | `READY_FOR_PICKUP` | `PICKED_UP` | retiro | OWNER, ADMIN, OPERATOR | — |
+> | Entregado | `OUT_FOR_DELIVERY` | `DELIVERED` | delivery | OWNER, ADMIN, OPERATOR | — |
+> | Completar | `PICKED_UP`, `DELIVERED` | `COMPLETED` | ambas | OWNER, ADMIN, OPERATOR | exige pago `PAID` |
+> | Cancelar | `ACCEPTED`, `PREPARING`, `READY_FOR_PICKUP`, `OUT_FOR_DELIVERY` | `CANCELLED` | ambas | OWNER, ADMIN | obligatorio |
+> | (sistema) Vencer | `PENDING_ACCEPTANCE`, `PENDING_PAYMENT` | `EXPIRED` | ambas | — | solo si el pago está `PENDING` o `FAILED` |
+> | (proveedor) Pago aprobado | `PENDING_PAYMENT` | `PENDING_ACCEPTANCE` | ambas | — | monto y moneda iguales al total |
+>
+> Todo lo que no está en la tabla está prohibido (los estados finales no tienen ninguna acción). **Pago, aparte:** registrar el efectivo (`PENDING → PAID`) lo hacen OWNER y ADMIN, y OPERATOR solo si el dueño activó "Los operadores pueden registrar cobros"; una sola vez, con quién y cuándo, sin tocar el estado operativo. Rechazar, cancelar o vencer un pedido `PAID` lo deja `REFUND_PENDING` + `REFUND_REQUIRED` (nunca se simula la devolución); uno sin cobro queda `VOIDED`. "Devolución hecha" (`REFUND_PENDING → REFUNDED`) la registra OWNER o ADMIN. Un pago que llega después de cerrar no revive el pedido: `PAID_AFTER_CLOSE` y devolución pendiente.
+>
+> **Cada transición:** `UPDATE … WHERE id AND business_id AND status = origen AND version = v` (más `payment_status = 'PAID'` para completar). Si no actualiza y el pedido ya está en el destino, responde 200 (doble clic); si está en otro estado, 409 `ORDER_CHANGED` con el estado actual. En la misma transacción: evento, outbox, efecto sobre el stock y, en rechazos, cancelaciones, cobros y devoluciones, `AuditLog`.
 
 **Estado del pedido** (`OrderStatus`):
 
@@ -500,6 +529,8 @@ Cómo se implementa, sin quitarle ningún derecho al consumidor:
 ---
 
 ## 5. Estrategia de stock
+
+> **Implementado en C3.3** (`orders/order-stock.ts`) tal como se describe abajo, con estos detalles: la demanda se suma por artículo (producto sin variantes o variante) y los artículos se bloquean siempre en el mismo orden; la fila de la tienda se bloquea primero (`FOR UPDATE`), así los pedidos de una tienda se confirman de a uno y la capacidad y el número público son exactos; los conflictos de la base (deadlock, serialización) se reintentan hasta 3 veces; descontar y devolver stock incrementa la `version` del producto o variante, así un editor del panel abierto con un número viejo no pisa una reserva (tiene que recargar). El barrido corre cada minuto con BullMQ (si hay Redis), antes de cada pedido y en cada lectura de la bandeja. Probado con 20 compras simultáneas contra 5 unidades (exactamente 5 pedidos, stock 0, números 1–5) y con vencimientos simultáneos contra un rechazo (el stock vuelve exactamente una vez).
 
 **Qué se controla:** solo productos o variantes con `trackStock = true`. Los adicionales no tienen stock: solo "disponible" o "agotado hoy", como en C2.3.
 
