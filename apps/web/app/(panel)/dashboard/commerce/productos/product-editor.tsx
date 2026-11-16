@@ -27,6 +27,7 @@ import {
   type ProductDraft,
 } from "../_catalogo/catalog-format";
 import ConfirmDialog, { type ConfirmRequest } from "../_catalogo/confirm-dialog";
+import { useUnsavedChangesGuard } from "../_catalogo/unsaved-changes";
 import { SELECT_CLASS } from "../_catalogo/select-class";
 import PhotoManager from "./photo-manager";
 import ProductGroups from "./product-groups";
@@ -104,6 +105,10 @@ export default function ProductEditor({ id }: { id: string | null }) {
     if (!product) return true;
     return JSON.stringify(productToDraft(product)) !== JSON.stringify(draft);
   }, [product, draft]);
+
+  // Producto nuevo: hay algo que perder si se escribió algo o se subieron fotos.
+  const unsaved = product ? dirty : JSON.stringify(draft) !== JSON.stringify(EMPTY_DRAFT) || pendingPhotos.length > 0;
+  const leaveGuard = useUnsavedChangesGuard(unsaved && !saving, "cambios en este producto");
 
   async function create(status: "DRAFT" | "ACTIVE") {
     const found = validateDraft(draft);
@@ -576,6 +581,7 @@ export default function ProductEditor({ id }: { id: string | null }) {
         </div>
       ) : null}
 
+      {leaveGuard}
       <ConfirmDialog
         request={confirm}
         busy={confirming}

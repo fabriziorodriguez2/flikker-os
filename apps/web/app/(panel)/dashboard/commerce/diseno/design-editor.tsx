@@ -6,6 +6,7 @@ import Button from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { DRAFT_MESSAGE, READY_MESSAGE } from "@/src/storefront/design-draft";
 import ConfirmDialog, { type ConfirmRequest } from "../_catalogo/confirm-dialog";
+import { useUnsavedChangesGuard } from "../_catalogo/unsaved-changes";
 import { commerceRequest } from "../_catalogo/catalog-api";
 import { SELECT_CLASS } from "../_catalogo/select-class";
 import { COVER_MAX, readImage } from "../configurar/identity-rules";
@@ -74,16 +75,8 @@ export default function DesignEditor() {
   const problems = draft ? draftProblems(draft) : {};
   const blocked = Object.keys(problems).length > 0;
 
-  // Aviso al cerrar o recargar con cambios sin guardar.
-  useEffect(() => {
-    if (!dirty) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  // Aviso al cerrar, recargar o ir a otra sección con cambios sin guardar.
+  const leaveGuard = useUnsavedChangesGuard(dirty, "cambios de diseño");
 
   // Vista previa en vivo: se le manda el borrador (nunca se guarda por esto).
   const postDraft = useCallback(() => {
@@ -431,6 +424,7 @@ export default function DesignEditor() {
         <div className={`min-w-0 lg:sticky lg:top-4 lg:block lg:self-start ${tab === "preview" ? "" : "hidden"}`}>{preview}</div>
       </div>
 
+      {leaveGuard}
       <ConfirmDialog
         request={confirm}
         busy={false}
