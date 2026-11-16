@@ -48,6 +48,16 @@ interface StoredRendition {
 }
 type Renditions = Partial<Record<RenditionKey, StoredRendition>>;
 
+/** Foto lista para la tienda: tamaños con su ancho (para `srcset`). Nunca una ruta cruda. */
+export interface StorefrontImage {
+  id: string;
+  alt: string | null;
+  width: number | null;
+  height: number | null;
+  thumbUrl: string | null;
+  sizes: { url: string; width: number; height: number }[];
+}
+
 /** En el orden de RENDITIONS (Postgres no conserva el orden de las claves JSON). */
 function orderedRenditions(
   renditions: Renditions,
@@ -388,6 +398,101 @@ export class CommerceMediaService {
     return result;
   }
 
+  /**
+   * Fotos para la tienda (C2.4), de muchos dueños a la vez.
+   *  - `public`: SOLO fotos copiadas al bucket público (`publishedAt`). Una
+   *    foto privada nunca sale por la tienda pública, aunque exista.
+   *  - `preview`: el dueño mirando su tienda sin publicar. URLs firmadas del
+   *    bucket privado, de vida corta, todas en UNA sola firma en lote.
+   * `firstOnly` = solo la principal de cada dueño (listados).
+   */
+  async storefrontImages(
+    businessId: string,
+    ownerType: CommerceMediaOwnerType,
+    ownerIds: string[],
+    mode: 'public' | 'preview',
+    opts: { firstOnly?: boolean } = {},
+  ): Promise<Map<string, StorefrontImage[]>> {
+    const result = new Map<string, StorefrontImage[]>();
+    if (ownerIds.length === 0) return result;
+    const media = await this.prisma.commerceMedia.findMany({
+      where: {
+        businessId,
+        ownerType,
+        ownerId: { in: ownerIds },
+        archivedAt: null,
+        status: CommerceMediaStatus.READY,
+        ...(mode === 'public' ? { publishedAt: { not: null } } : {}),
+      },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        ownerId: true,
+        renditions: true,
+        width: true,
+        height: true,
+        alt: true,
+      },
+    });
+    const chosen = new Map<string, (typeof media)[number][]>();
+    for (const m of media) {
+      if (!m.ownerId) continue;
+      const list = chosen.get(m.ownerId) ?? [];
+      if (opts.firstOnly && list.length > 0) continue;
+      list.push(m);
+      chosen.set(m.ownerId, list);
+    }
+    const all = [...chosen.values()].flat();
+    const paths = all.flatMap((m) =>
+      orderedRenditions((m.renditions ?? {}) as Renditions).map(
+        ([, r]) => r.path,
+      ),
+    );
+    if (paths.length === 0) return result;
+    const urls =
+      mode === 'public'
+        ? paths.map((path) =>
+            this.storage.publicUrl(this.storage.publicBucket, path),
+          )
+        : await this.storageCall(() =>
+            this.storage.signedReadUrls(
+              this.storage.privateBucket,
+              paths,
+              this.limits.signedReadTtlSeconds,
+            ),
+          );
+    const urlByPath = new Map(paths.map((path, i) => [path, urls[i]]));
+    for (const [ownerId, list] of chosen) {
+      result.set(
+        ownerId,
+        list.flatMap((m) => {
+          const ordered = orderedRenditions((m.renditions ?? {}) as Renditions);
+          const sizes = ordered
+            .filter(([key]) => key !== 'thumb')
+            .map(([, r]) => ({
+              url: urlByPath.get(r.path)!,
+              width: r.width,
+              height: r.height,
+            }));
+          const thumb = ordered.find(([key]) => key === 'thumb')?.[1];
+          if (sizes.length === 0 && !thumb) return [];
+          const largest = sizes[sizes.length - 1];
+          return [
+            {
+              id: m.id,
+              alt: m.alt,
+              width: largest?.width ?? m.width ?? null,
+              height: largest?.height ?? m.height ?? null,
+              thumbUrl: thumb ? urlByPath.get(thumb.path)! : null,
+              sizes,
+            },
+          ];
+        }),
+      );
+    }
+    return result;
+  }
+
   /** "Foto principal" = la primera. Mueve esa foto al frente. */
   async setPrimary(
     businessId: string,
@@ -535,15 +640,18 @@ export class CommerceMediaService {
     let publicUrls: Partial<Record<RenditionKey, string>> | null = null;
     if (ready) {
       urls = {};
-      for (const [key, r] of orderedRenditions(renditions)) {
-        urls[key] = await this.storageCall(() =>
-          this.storage.signedReadUrl(
-            this.storage.privateBucket,
-            r.path,
-            this.limits.signedReadTtlSeconds,
-          ),
-        );
-      }
+      const ordered = orderedRenditions(renditions);
+      // Una sola firma en lote por foto (no una por tamaño).
+      const signed = await this.storageCall(() =>
+        this.storage.signedReadUrls(
+          this.storage.privateBucket,
+          ordered.map(([, r]) => r.path),
+          this.limits.signedReadTtlSeconds,
+        ),
+      );
+      ordered.forEach(([key], i) => {
+        urls![key] = signed[i];
+      });
       if (media.publishedAt) {
         publicUrls = {};
         for (const [key, r] of orderedRenditions(renditions)) {

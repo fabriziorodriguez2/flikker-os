@@ -1,0 +1,127 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { MembershipRole } from '@prisma/client';
+import type { Response } from 'express';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { CheckinV2Guard } from '../../../common/guards/checkin-v2.guard';
+import { RolesGuard } from '../../../common/guards/roles.guard';
+import { TenantGuard } from '../../../common/guards/tenant.guard';
+import type { AuthenticatedRequest } from '../../../common/types/request.types';
+import { JwtGuard } from '../../auth/guards/jwt.guard';
+import { QuoteDto } from '../catalog/catalog.dto';
+import { StorefrontService } from './storefront.service';
+
+/** Caché corta para lecturas públicas: un cambio del dueño se ve en ~1 minuto. */
+const PUBLIC_CACHE =
+  'public, max-age=30, s-maxage=60, stale-while-revalidate=300';
+
+/**
+ * Tienda pública (C2.4). Sin sesión: la tienda sale del subdominio validado
+ * y solo existe si está publicada. Rate limit propio por IP.
+ */
+@Controller('public/stores')
+@UseGuards(ThrottlerGuard)
+export class PublicStorefrontController {
+  constructor(private readonly storefront: StorefrontService) {}
+
+  @Get(':subdomain')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Header('Cache-Control', PUBLIC_CACHE)
+  home(@Param('subdomain') subdomain: string) {
+    return this.storefront.publicHome(subdomain);
+  }
+
+  @Get(':subdomain/products/:slug')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Header('Cache-Control', PUBLIC_CACHE)
+  product(@Param('subdomain') subdomain: string, @Param('slug') slug: string) {
+    return this.storefront.publicProduct(subdomain, slug);
+  }
+
+  /** Precio calculado en el backend. No reserva ni compra nada. */
+  @Post(':subdomain/products/:slug/quote')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  quote(
+    @Param('subdomain') subdomain: string,
+    @Param('slug') slug: string,
+    @Body() dto: QuoteDto,
+  ) {
+    return this.storefront.publicQuote(subdomain, slug, dto);
+  }
+
+  @Get(':subdomain/brand/:kind')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  async brand(
+    @Param('subdomain') subdomain: string,
+    @Param('kind') kind: string,
+    @Query('v') version: string | undefined,
+    @Res() res: Response,
+  ) {
+    if (kind !== 'logo' && kind !== 'cover') {
+      throw new NotFoundException('Imagen no encontrada');
+    }
+    const asset = await this.storefront.publicBrandAsset(subdomain, kind);
+    res.setHeader('Content-Type', asset.contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Cache-Control',
+      // La URL lleva la versión del contenido: si coincide, no cambia nunca.
+      version === asset.version
+        ? 'public, max-age=31536000, immutable'
+        : 'public, max-age=300',
+    );
+    res.send(asset.bytes);
+  }
+}
+
+/**
+ * Vista previa privada (C2.4): la tienda del negocio activo, tal como la
+ * vería el público, sin publicarla. Misma autenticación y roles que el
+ * catálogo; el negocio sale de `TenantGuard`.
+ */
+@Controller('commerce/storefront/preview')
+@UseGuards(JwtGuard, TenantGuard, CheckinV2Guard, RolesGuard)
+@Roles(MembershipRole.OWNER, MembershipRole.ADMIN)
+export class StorefrontPreviewController {
+  constructor(private readonly storefront: StorefrontService) {}
+
+  @Get()
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Robots-Tag', 'noindex, nofollow')
+  home(@Req() req: AuthenticatedRequest) {
+    return this.storefront.previewHome(req.currentBusinessId!);
+  }
+
+  @Get('products/:slug')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Robots-Tag', 'noindex, nofollow')
+  product(@Req() req: AuthenticatedRequest, @Param('slug') slug: string) {
+    return this.storefront.previewProduct(req.currentBusinessId!, slug);
+  }
+
+  @Post('products/:slug/quote')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  quote(
+    @Req() req: AuthenticatedRequest,
+    @Param('slug') slug: string,
+    @Body() dto: QuoteDto,
+  ) {
+    return this.storefront.previewQuote(req.currentBusinessId!, slug, dto);
+  }
+}

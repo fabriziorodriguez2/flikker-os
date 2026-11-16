@@ -84,6 +84,6 @@ import {
     CommerceVariantsService,
     CommerceModifiersService,
   ],
-  exports: [CommerceService, CommerceMediaService],
+  exports: [CommerceService, CommerceMediaService, CommerceCatalogService],
 })
 export class CommerceModule {}
