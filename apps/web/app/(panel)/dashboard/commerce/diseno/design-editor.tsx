@@ -363,7 +363,52 @@ export default function DesignEditor() {
   );
 
   return (
-    <div className="pb-24">
+    <div>
+      {/* Arriba y fija: abajo a la derecha está el asistente flotante del panel. */}
+      <div
+        role="region"
+        aria-label="Guardar diseño"
+        className="sticky top-2 z-30 mb-4 rounded-[14px] border border-[color:var(--panel-border)] bg-[color:var(--panel-surface)]/95 px-3 py-2 shadow-sm backdrop-blur sm:px-4 sm:py-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <p aria-live="polite" className="min-w-0 text-xs sm:text-sm">
+            {blocked ? (
+              <span className="font-semibold text-[color:var(--panel-danger-text,#b42318)]">Revisá los colores<span className="hidden sm:inline"> marcados para poder guardar</span>.</span>
+            ) : dirty ? (
+              <span className="font-semibold text-[color:var(--panel-warning-text)]">Sin guardar<span className="hidden sm:inline"> (cambios en edición)</span></span>
+            ) : (
+              <span className="text-[color:var(--panel-text-muted)]">Todo guardado<span className="hidden sm:inline"> · Tu tienda sigue sin publicar</span></span>
+            )}
+          </p>
+          <div className="flex shrink-0 gap-1.5 sm:gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Restaurar diseño predeterminado"
+              onClick={() =>
+                setConfirm({
+                  title: "¿Restaurar el diseño predeterminado?",
+                  description: "Vuelven las opciones de fondo, tipografía, portada, tarjetas, catálogo y secciones del tema. Tus colores, textos, portada y destacados no cambian. No se guarda hasta que toques Guardar.",
+                  confirmLabel: "Restaurar",
+                  onConfirm: () => {
+                    if (theme) setDraft((d) => (d ? resetToDefaults(d, theme.defaults) : d));
+                    setConfirm(null);
+                  },
+                })
+              }
+            >
+              Restaurar<span className="hidden sm:inline">&nbsp;predeterminado</span>
+            </Button>
+            <Button size="sm" disabled={!dirty || saving} onClick={() => setDraft(savedDraft)}>
+              Descartar<span className="hidden sm:inline">&nbsp;cambios</span>
+            </Button>
+            <Button size="sm" variant="primary" disabled={!dirty || saving || blocked} onClick={() => void save()}>
+              {saving ? "Guardando…" : "Guardar"}
+            </Button>
+          </div>
+        </div>
+      </div>
+
       <div className="mb-4 flex rounded-[10px] border border-[color:var(--panel-border)] p-0.5 lg:hidden" role="tablist" aria-label="Diseño">
         {(["edit", "preview"] as const).map((t) => (
           <button
@@ -384,49 +429,6 @@ export default function DesignEditor() {
           {controls}
         </div>
         <div className={`min-w-0 lg:sticky lg:top-4 lg:block lg:self-start ${tab === "preview" ? "" : "hidden"}`}>{preview}</div>
-      </div>
-
-      <div
-        role="region"
-        aria-label="Guardar diseño"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-[color:var(--panel-border)] bg-[color:var(--panel-surface)]/95 px-4 py-3 backdrop-blur"
-      >
-        <div className="mx-auto flex max-w-[1230px] flex-wrap items-center justify-between gap-2">
-          <p aria-live="polite" className="text-sm">
-            {blocked ? (
-              <span className="font-semibold text-[color:var(--panel-danger-text,#b42318)]">Revisá los colores marcados para poder guardar.</span>
-            ) : dirty ? (
-              <span className="font-semibold text-[color:var(--panel-warning-text)]">Cambios sin guardar</span>
-            ) : (
-              <span className="text-[color:var(--panel-text-muted)]">Todo guardado · Tu tienda sigue sin publicar</span>
-            )}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                setConfirm({
-                  title: "¿Restaurar el diseño predeterminado?",
-                  description: "Vuelven las opciones de fondo, tipografía, portada, tarjetas, catálogo y secciones del tema. Tus colores, textos, portada y destacados no cambian. No se guarda hasta que toques Guardar.",
-                  confirmLabel: "Restaurar",
-                  onConfirm: () => {
-                    if (theme) setDraft((d) => (d ? resetToDefaults(d, theme.defaults) : d));
-                    setConfirm(null);
-                  },
-                })
-              }
-            >
-              Restaurar predeterminado
-            </Button>
-            <Button size="sm" disabled={!dirty || saving} onClick={() => setDraft(savedDraft)}>
-              Descartar cambios
-            </Button>
-            <Button size="sm" variant="primary" disabled={!dirty || saving || blocked} onClick={() => void save()}>
-              {saving ? "Guardando…" : "Guardar"}
-            </Button>
-          </div>
-        </div>
       </div>
 
       <ConfirmDialog
