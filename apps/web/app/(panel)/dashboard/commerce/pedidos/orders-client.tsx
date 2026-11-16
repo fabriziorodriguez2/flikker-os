@@ -356,7 +356,7 @@ export function OrderCard({ order, serverTime, selected, onOpen }: { order: Orde
         </div>
         <div className="shrink-0 text-right">
           <p className="text-sm font-semibold tabular-nums text-[color:var(--panel-text)]">{money(order.total, order.currency)}</p>
-          <p className={`flex items-center justify-end gap-1 text-xs ${order.late ? "font-semibold text-[color:var(--panel-danger-text)]" : "text-[color:var(--panel-text-muted)]"}`}>
+          <p className={`flex items-center justify-end gap-1 text-xs ${order.late ? "font-semibold text-[color:var(--panel-danger-text)]" : "text-[color:var(--panel-text-secondary)]"}`}>
             <Clock className="h-3 w-3" aria-hidden="true" />
             {waitingLabel(order.placedAt, serverTime)}
             {order.late ? <span className="sr-only"> (demorado)</span> : null}
