@@ -12,7 +12,9 @@ describe('isTrustedStorefrontProxy', () => {
   it('acepta solo la clave exacta', () => {
     expect(isTrustedStorefrontProxy(req(key), key)).toBe(true);
     expect(isTrustedStorefrontProxy(req(`${key}x`), key)).toBe(false);
-    expect(isTrustedStorefrontProxy(req('k'.repeat(31) + 'j'), key)).toBe(false);
+    expect(isTrustedStorefrontProxy(req('k'.repeat(31) + 'j'), key)).toBe(
+      false,
+    );
     expect(isTrustedStorefrontProxy(req(), key)).toBe(false);
   });
 
