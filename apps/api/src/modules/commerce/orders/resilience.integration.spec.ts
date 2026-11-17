@@ -1352,4 +1352,124 @@ describe('Flikker Commerce — resiliencia (C3.5, integration)', () => {
       }),
     ).toBeGreaterThan(0);
   });
+
+  // ── Rendimiento (medición local, no benchmark) ─────────────────────────
+
+  it('rendimiento local: colocación secuencial y concurrente, carrito grande, panel, outbox y planes de consulta', async () => {
+    const ctx = await store('perf');
+    const p = await product(ctx, { trackStock: true, stockQuantity: 10_000 });
+    const pct = (xs: number[], q: number) =>
+      [...xs].sort((a, b) => a - b)[
+        Math.min(xs.length - 1, Math.floor(q * xs.length))
+      ];
+    const timed = async <T>(fn: () => Promise<T>) => {
+      const t = performance.now();
+      await fn();
+      return performance.now() - t;
+    };
+    const perf: Record<string, unknown> = {};
+
+    const seq: number[] = [];
+    for (let i = 0; i < 30; i++)
+      seq.push(
+        await timed(() => place(ctx, body([{ productId: p.id, quantity: 1 }]))),
+      );
+    perf.placeSequentialMs = {
+      p50: Math.round(pct(seq, 0.5)),
+      p95: Math.round(pct(seq, 0.95)),
+    };
+
+    let peakConnections = 0;
+    const sampler = setInterval(() => {
+      void prisma.$queryRaw<
+        { n: bigint }[]
+      >`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database()`
+        .then(
+          ([r]) => (peakConnections = Math.max(peakConnections, Number(r.n))),
+        )
+        .catch(() => undefined);
+    }, 20);
+    const conc: number[] = [];
+    const wall = await timed(() =>
+      Promise.all(
+        Array.from({ length: 20 }, () =>
+          timed(() =>
+            place(ctx, body([{ productId: p.id, quantity: 1 }])),
+          ).then((ms) => conc.push(ms)),
+        ),
+      ),
+    );
+    clearInterval(sampler);
+    perf.placeConcurrent20 = {
+      wallMs: Math.round(wall),
+      p95Ms: Math.round(pct(conc, 0.95)),
+      peakDbConnections: peakConnections,
+    };
+    expect(await stockOf(p.id)).toBe(10_000 - 50);
+
+    const many = await Promise.all(
+      Array.from({ length: 30 }, (_, i) =>
+        product(ctx, { name: `Item ${i}`, price: '50.00' }),
+      ),
+    );
+    perf.cart30LinesMs = Math.round(
+      await timed(() =>
+        place(ctx, body(many.map((m) => ({ productId: m.id, quantity: 2 })))),
+      ),
+    );
+
+    const list: number[] = [];
+    for (let i = 0; i < 10; i++)
+      list.push(
+        await timed(() => http().get(`${O}?view=new`).set(ctx.h).expect(200)),
+      );
+    perf.panelListMs = {
+      p50: Math.round(pct(list, 0.5)),
+      p95: Math.round(pct(list, 0.95)),
+    };
+
+    const pending = await prisma.commerceOrderOutbox.count({
+      where: { businessId: ctx.biz, status: 'PENDING' },
+    });
+    const drainMs = await timed(() => drain());
+    perf.outbox = {
+      events: pending,
+      drainMs: Math.round(drainMs),
+      perEventMs: +(drainMs / Math.max(1, pending)).toFixed(1),
+    };
+
+    // ¿Hay un índice que sirva cada consulta caliente? (con seqscan apagado: en
+    // una base chica Postgres elige seqscan aunque exista el índice).
+    const plans: Record<string, string> = {};
+    const queries: Record<string, string> = {
+      panelList: `SELECT id FROM commerce_orders WHERE business_id = '${ctx.biz}' AND store_id = '${ctx.storeId}' AND status IN ('PENDING_ACCEPTANCE','PENDING_PAYMENT') ORDER BY placed_at DESC LIMIT 31`,
+      outboxClaim: `SELECT id FROM commerce_order_outbox WHERE (status IN ('PENDING','FAILED') AND available_at <= now()) OR (status = 'PROCESSING' AND locked_until < now()) ORDER BY created_at LIMIT 50`,
+      notificationClaim: `SELECT id FROM commerce_notifications WHERE (status IN ('PENDING','FAILED') AND next_attempt_at <= now()) OR (status = 'SENDING' AND locked_until < now()) ORDER BY created_at LIMIT 20`,
+      reconcile: `SELECT id FROM commerce_payments WHERE status IN ('PENDING','PROCESSING') AND (next_check_at IS NULL OR next_check_at <= now()) LIMIT 50`,
+      expirySweep: `SELECT id FROM commerce_orders WHERE store_id = '${ctx.storeId}' AND status IN ('PENDING_ACCEPTANCE','PENDING_PAYMENT') AND expires_at <= now()`,
+    };
+    for (const [name, sql] of Object.entries(queries)) {
+      plans[name] = await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+        const rows = await tx.$queryRawUnsafe<{ 'QUERY PLAN': string }[]>(
+          `EXPLAIN ${sql}`,
+        );
+        return rows.map((r) => r['QUERY PLAN']).join(' | ');
+      });
+    }
+    perf.indexed = Object.fromEntries(
+      Object.entries(plans).map(([k, v]) => [k, /Index|Bitmap/.test(v)]),
+    );
+    process.stdout.write(
+      `\nPERF ${JSON.stringify(perf)}\nPLANS ${JSON.stringify(plans)}\n`,
+    );
+
+    // Cotas generosas: detectan regresiones groseras, no miden la máquina.
+    expect(pct(seq, 0.95)).toBeLessThan(1500);
+    expect(wall).toBeLessThan(15_000);
+    expect(peakConnections).toBeLessThan(60);
+    expect(
+      Object.values(perf.indexed as Record<string, boolean>).every(Boolean),
+    ).toBe(true);
+  });
 });
