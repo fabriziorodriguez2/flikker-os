@@ -108,23 +108,42 @@ export function shortDate(iso: string | null): string | null {
 }
 
 /** Resultado de la vuelta del OAuth → mensaje para el comercio. */
-export type CallbackOutcome =
-  | { kind: "connected"; title: string; text: string }
-  | { kind: "denied"; title: string; text: string }
-  | { kind: "error"; title: string; text: string };
+export interface CallbackOutcome {
+  kind: "connected" | "denied" | "error";
+  title: string;
+  text: string;
+}
 
-export function callbackOutcome(result: { ok: true; result: string } | { ok: false; code: string | null; message: string | null }): CallbackOutcome {
-  if (result.ok) {
-    if (result.result === "DENIED") {
-      return { kind: "denied", title: "No se conectó la cuenta", text: "Cancelaste la autorización en Mercado Pago. No se vinculó nada." };
-    }
-    return {
-      kind: "connected",
-      title: result.result === "RECONNECTED" ? "Cuenta reconectada" : "Cuenta conectada",
-      text: "Tu cuenta de Mercado Pago quedó vinculada a este negocio.",
-    };
-  }
-  return { kind: "error", title: "No se pudo conectar la cuenta", text: result.message ?? "Algo salió mal. Volvé a Pagos y empezá de nuevo." };
+const FAILED = "No se pudo conectar la cuenta";
+
+/**
+ * Códigos que la vuelta del OAuth puede mandar a la pantalla de resultado
+ * (lista cerrada: nada del query se muestra tal cual).
+ */
+const OUTCOMES: Record<string, CallbackOutcome> = {
+  CONNECTED: { kind: "connected", title: "Cuenta conectada", text: "Tu cuenta de Mercado Pago quedó vinculada a este negocio." },
+  RECONNECTED: { kind: "connected", title: "Cuenta reconectada", text: "Tu cuenta de Mercado Pago volvió a quedar vinculada a este negocio." },
+  DENIED: { kind: "denied", title: "No se conectó la cuenta", text: "Cancelaste la autorización en Mercado Pago. No se vinculó nada." },
+  STATE_INVALID: { kind: "error", title: FAILED, text: "Este enlace de vinculación no es válido para tu sesión. Empezá de nuevo desde Pagos." },
+  STATE_EXPIRED: { kind: "error", title: FAILED, text: "La vinculación tardó demasiado y venció. Empezá de nuevo desde Pagos." },
+  STATE_REUSED: { kind: "error", title: FAILED, text: "Esta vinculación ya se usó. Si la cuenta no quedó conectada, empezá de nuevo desde Pagos." },
+  ACCOUNT_LINKED_ELSEWHERE: { kind: "error", title: FAILED, text: "Esa cuenta de Mercado Pago ya está vinculada a otro negocio de Flikker. Desvinculala allí primero." },
+  ACCOUNT_DIFFERENT: { kind: "error", title: FAILED, text: "Tu negocio ya tiene otra cuenta de Mercado Pago vinculada. Desconectala antes de vincular una distinta." },
+  ACCOUNT_MISMATCH: { kind: "error", title: FAILED, text: "Mercado Pago devolvió datos de cuenta que no coinciden. No vinculamos nada; probá de nuevo." },
+  ENVIRONMENT_MISMATCH: { kind: "error", title: FAILED, text: "La cuenta autorizada es de otro entorno (pruebas o producción). No vinculamos nada." },
+  PROVIDER_ERROR: { kind: "error", title: FAILED, text: "Mercado Pago rechazó la autorización. Empezá de nuevo desde Pagos." },
+  PROVIDER_UNAVAILABLE: { kind: "error", title: FAILED, text: "Mercado Pago no respondió. Probá de nuevo en unos minutos." },
+  UNAVAILABLE: { kind: "error", title: FAILED, text: "La conexión con Mercado Pago no está disponible en este momento." },
+  SESSION_EXPIRED: { kind: "error", title: FAILED, text: "Tu sesión venció en el medio. Iniciá sesión y empezá de nuevo desde Pagos." },
+  IMPERSONATING: { kind: "error", title: FAILED, text: "La cuenta que cobra la vincula el comercio con su propia sesión, no un administrador de Flikker." },
+  FORBIDDEN: { kind: "error", title: FAILED, text: "Solo el dueño o un administrador del negocio puede vincular Mercado Pago." },
+  ERROR: { kind: "error", title: FAILED, text: "Algo salió mal. Volvé a Pagos y empezá de nuevo." },
+};
+
+export const RESULT_CODES: ReadonlySet<string> = new Set(Object.keys(OUTCOMES));
+
+export function callbackOutcome(code: string): CallbackOutcome {
+  return OUTCOMES[code] ?? OUTCOMES.ERROR;
 }
 
 /** Lee la vuelta de Mercado Pago: state obligatorio; code o error. */

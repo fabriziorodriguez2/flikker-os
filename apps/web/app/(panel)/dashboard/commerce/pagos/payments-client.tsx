@@ -127,7 +127,7 @@ export default function PaymentsClient() {
   );
 }
 
-const DT = "text-xs font-semibold uppercase tracking-wide text-[color:var(--panel-text-muted)]";
+const DT = "text-xs font-semibold uppercase tracking-wide text-[color:var(--panel-text-secondary)]";
 
 export function MercadoPagoCard({
   view,

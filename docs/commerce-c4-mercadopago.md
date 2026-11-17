@@ -83,6 +83,7 @@ POST /commerce/payments/mercadopago/connect
                                ◄─ authorizationUrl (state + code_challenge S256)
 navegador → auth.mercadopago.com/authorization ─────────────────────► el comercio autoriza
 ◄──────────── redirect_uri = <panel>/dashboard/commerce/pagos/mercadopago/callback?code&state
+Panel (route handler, servidor, con la sesión de la persona):
 POST /commerce/payments/mercadopago/callback {state, code | error}
                                ── consume el state (UPDATE … WHERE no usado,
                                   no vencido, mismo usuario/negocio/entorno)
@@ -95,7 +96,10 @@ POST /commerce/payments/mercadopago/callback {state, code | error}
                                   · cuenta activa en otro negocio → ACCOUNT_LINKED_ELSEWHERE
                                   · guarda tokens cifrados → CONNECTED / RECONNECTED
                                ── auditoría
+◄── 303 → /dashboard/commerce/pagos/mercadopago/resultado?r=<código de resultado>
 ```
+
+La vuelta del OAuth se resuelve **en el servidor del panel** (route handler): el `code` nunca llega a un documento renderizado, a JavaScript del navegador, al historial ni a un Referer. La pantalla de resultado solo recibe un código de una lista cerrada. (La primera versión lo resolvía en el navegador y el recorrido de Playwright mostró que el `code` quedaba embebido en el HTML inicial de la página; aunque ya estaba consumido y protegido por PKCE, se cambió.) Un administrador de Flikker suplantando un negocio no puede vincular cuentas.
 
 ### 3.2 Estados visibles
 
@@ -115,7 +119,7 @@ POST /commerce/payments/mercadopago/callback {state, code | error}
 - **Sustitución de cuentas**: la cuenta vinculada es la que devuelve Mercado Pago (`/users/me` con el token recibido), no un dato del navegador; debe coincidir con el `user_id` del token. Un negocio con cuenta vinculada no la cambia por otra sin desconectar antes.
 - **Una cuenta, un negocio**: índice único parcial `(environment, mp_user_id) WHERE status <> 'DISCONNECTED'`.
 - **Permisos**: OWNER/ADMIN del negocio activo (`JwtGuard, TenantGuard, CheckinV2Guard, RolesGuard`); OPERATOR y VIEWER no ven ni operan.
-- **Sin sesiones compartidas con tiendas**: el redirect se valida al arrancar: https, estático, mismo host que `WEB_BASE_URL`, ruta `/mercadopago/callback` y nunca un subdominio de tienda de `COMMERCE_STORE_DOMAIN`. Las tiendas (`<sub>.flikker.uy`) no participan del OAuth. La página de vuelta saca `code`/`state` de la barra de direcciones y no envía Referer.
+- **Sin sesiones compartidas con tiendas**: el redirect se valida al arrancar: https, estático, mismo host que `WEB_BASE_URL`, ruta `/mercadopago/callback` y nunca un subdominio de tienda de `COMMERCE_STORE_DOMAIN`. Las tiendas (`<sub>.flikker.uy`) no participan del OAuth. La vuelta se procesa en el servidor y responde 303 con `Referrer-Policy: no-referrer` y `Cache-Control: no-store`.
 - **Límites**: 5 intentos de vinculación por negocio cada 10 min; throttling HTTP.
 - **Auditoría** (`AuditLog`, sin secretos): `connect_started`, `connected`, `reconnected`, `connect_denied`, `connect_failed` (con motivo), `callback_rejected`, `disconnected`, `credentials_refreshed`, `reauth_required`, `encryption_rotated`.
 
@@ -192,7 +196,7 @@ La vuelta del navegador (`back_urls`) **nunca** marca un pago como aprobado: sol
 
 ## 8. Webhooks (contrato para C4.3; sin receptor todavía)
 
-Endpoint previsto: `POST /public/commerce/mercadopago/webhooks` (API, no tienda), sin sesión, con throttling.
+Endpoint previsto: `POST /public/commerce/mercadopago/webhooks` (API, no tienda), sin sesión, con throttling. **No** reutilizar `POST /webhooks/mercado-pago`, que ya existe para las suscripciones de Flikker (otra app, otra clave).
 
 1. Verificar firma con `verifyMpSignature` (ya implementado y probado): `x-signature` + `x-request-id` + `data.id` de la query, HMAC-SHA256 con `COMMERCE_MP_WEBHOOK_SECRET`, comparación en tiempo constante, ventana de 5 min sobre `ts`. Firma inválida → 401 y nada más.
 2. Registrar en `commerce_payment_events` (único por `provider_event_id` = id del aviso): duplicados no hacen nada.

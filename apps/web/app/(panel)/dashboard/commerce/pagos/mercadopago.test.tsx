@@ -6,6 +6,7 @@ import {
   environmentLabel,
   errorText,
   parseCallback,
+  RESULT_CODES,
   STATUS_COPY,
   unavailableText,
   type MpAccountView,
@@ -95,9 +96,13 @@ describe("C4.1 — Commerce → Pagos → Mercado Pago", () => {
     expect(parseCallback(new URLSearchParams("error=access_denied&state=abc"))).toEqual({ state: "abc", error: "access_denied" });
     expect(parseCallback(new URLSearchParams("code=TG-1"))).toBeNull();
     expect(parseCallback(new URLSearchParams("state=abc"))).toBeNull();
-    expect(callbackOutcome({ ok: true, result: "CONNECTED" }).kind).toBe("connected");
-    expect(callbackOutcome({ ok: true, result: "RECONNECTED" }).title).toBe("Cuenta reconectada");
-    expect(callbackOutcome({ ok: true, result: "DENIED" }).kind).toBe("denied");
-    expect(callbackOutcome({ ok: false, code: "ACCOUNT_LINKED_ELSEWHERE", message: "Esa cuenta ya está vinculada." }).text).toBe("Esa cuenta ya está vinculada.");
+    expect(callbackOutcome("CONNECTED").kind).toBe("connected");
+    expect(callbackOutcome("RECONNECTED").title).toBe("Cuenta reconectada");
+    expect(callbackOutcome("DENIED").kind).toBe("denied");
+    expect(callbackOutcome("ACCOUNT_LINKED_ELSEWHERE").text).toMatch(/otro negocio/);
+    expect(callbackOutcome("STATE_REUSED").text).toMatch(/ya se usó/);
+    // Lo que no está en la lista cerrada nunca se muestra tal cual.
+    expect(callbackOutcome("<script>alert(1)</script>")).toEqual(callbackOutcome("ERROR"));
+    expect(RESULT_CODES.has("TG-123")).toBe(false);
   });
 });
