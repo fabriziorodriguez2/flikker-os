@@ -27,6 +27,10 @@ import { StorefrontThrottlerGuard } from '../storefront/storefront-throttler.gua
 import { CommerceOpsService } from '../notifications/commerce-ops.service';
 import { OrderAlertsService } from '../notifications/order-alerts.service';
 import { OrderOutboxProcessor } from '../notifications/order-outbox.processor';
+import { CommerceIntegrityService } from '../notifications/commerce-integrity.service';
+import { OrderNotificationsSender } from '../notifications/order-notifications.sender';
+import { OrderLifecycleService } from './order-lifecycle.service';
+import { PaymentReconcilerService } from './payment-reconciler.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AuditService } from '../../../common/services/audit.service';
 import { OrderTrackingService } from './order-tracking.service';
@@ -336,6 +340,9 @@ export class OrderAlertsController {
         }
         await new Promise((r) => setTimeout(r, STREAM_POLL_MS));
       }
+    } catch {
+      // C3.5 — Base caída o lenta: se corta el stream (el panel se reconecta
+      // y mientras tanto usa la consulta de respaldo). Nunca un 500 a mitad.
     } finally {
       if (!res.writableEnded) res.end();
     }
@@ -350,7 +357,117 @@ export class PlatformCommerceOpsController {
     private readonly ops: CommerceOpsService,
     private readonly outbox: OrderOutboxProcessor,
     private readonly audit: AuditService,
+    private readonly integrity: CommerceIntegrityService,
+    private readonly sender: OrderNotificationsSender,
+    private readonly reconciler: PaymentReconcilerService,
+    private readonly lifecycle: OrderLifecycleService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /** C3.5 — Pedidos con problemas (solo ids, números y motivos). */
+  @Get('problems')
+  @Header('Cache-Control', PRIVATE)
+  problems() {
+    return this.integrity.problems();
+  }
+
+  @Get('integrity')
+  @Header('Cache-Control', PRIVATE)
+  invariants() {
+    return this.integrity.invariants();
+  }
+
+  /** Reintentar un aviso agotado. Pasa por las mismas reglas del envío (orden, obsoletos, pruebas). */
+  @Post('notifications/:id/retry')
+  @HttpCode(200)
+  async retryNotification(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const n = await this.prisma.commerceNotification.findUnique({
+      where: { id },
+    });
+    const retried = n ? await this.sender.retry(id) : false;
+    if (retried && n) {
+      await this.audit.log({
+        action: 'COMMERCE_NOTIFICATION_RETRIED',
+        entityType: 'CommerceNotification',
+        entityId: id,
+        userId: req.user.id,
+        businessId: n.businessId,
+        metadata: { orderId: n.orderId, template: n.template },
+      });
+    }
+    return { retried };
+  }
+
+  /** Consultar ya al proveedor un pago (lo aplica el motor, con sus reglas). */
+  @Post('payments/:providerPaymentId/reconcile')
+  @HttpCode(200)
+  async reconcilePayment(
+    @Req() req: AuthenticatedRequest,
+    @Param('providerPaymentId') providerPaymentId: string,
+  ) {
+    const payment = await this.prisma.commercePayment.findFirst({
+      where: { providerPaymentId },
+    });
+    if (!payment) return { outcome: 'NOT_FOUND' };
+    const outcome = await this.reconciler.check(providerPaymentId);
+    await this.audit.log({
+      action: 'COMMERCE_PAYMENT_RECONCILED',
+      entityType: 'CommercePayment',
+      entityId: payment.id,
+      userId: req.user.id,
+      businessId: payment.businessId,
+      metadata: { orderId: payment.orderId, outcome },
+    });
+    return { outcome };
+  }
+
+  /** Correr el barrido del motor para una tienda (vencimientos y reservas huérfanas). */
+  @Post('stores/:storeId/sweep')
+  @HttpCode(200)
+  async sweep(
+    @Req() req: AuthenticatedRequest,
+    @Param('storeId', ParseUUIDPipe) storeId: string,
+  ) {
+    const store = await this.prisma.commerceStore.findUnique({
+      where: { id: storeId },
+      select: { businessId: true },
+    });
+    if (!store) return { swept: false };
+    const result = await this.lifecycle.sweep({ storeId });
+    await this.audit.log({
+      action: 'COMMERCE_STORE_SWEPT',
+      entityType: 'CommerceStore',
+      entityId: storeId,
+      userId: req.user.id,
+      businessId: store.businessId,
+      metadata: { ...result },
+    });
+    return { swept: true, ...result };
+  }
+
+  /** Tras rotar COMMERCE_TRACKING_SECRET: recalcula los enlaces (ver docs). */
+  @Post('tracking/rehash')
+  @HttpCode(200)
+  async rehash(@Req() req: AuthenticatedRequest) {
+    const perBusiness = await this.integrity.rehashTrackingTokens();
+    for (const [businessId, count] of perBusiness) {
+      await this.audit.log({
+        action: 'COMMERCE_TRACKING_LINKS_REHASHED',
+        entityType: 'Business',
+        entityId: businessId,
+        userId: req.user.id,
+        businessId,
+        metadata: { orders: count },
+      });
+    }
+    return {
+      orders: [...perBusiness.values()].reduce((a, b) => a + b, 0),
+      businesses: perBusiness.size,
+    };
+  }
 
   @Get('ops')
   @Header('Cache-Control', PRIVATE)

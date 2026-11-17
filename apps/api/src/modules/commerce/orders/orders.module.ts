@@ -16,6 +16,8 @@ import { OrderLifecycleService } from './order-lifecycle.service';
 import { OrderPaymentsService } from './order-payments.service';
 import { OrderPlacementService } from './order-placement.service';
 import { OrderTrackingService } from './order-tracking.service';
+import { PaymentReconcilerService } from './payment-reconciler.service';
+import { CommerceIntegrityService } from '../notifications/commerce-integrity.service';
 import {
   OrdersController,
   PreviewOrdersController,
@@ -61,6 +63,8 @@ import {
     OrderNotificationsSender,
     CommerceOpsService,
     CommerceWorker,
+    PaymentReconcilerService,
+    CommerceIntegrityService,
     EmailService,
     {
       provide: COMMERCE_MAILER,
@@ -78,6 +82,8 @@ import {
     OrderOutboxProcessor,
     OrderNotificationsSender,
     OrderAlertsService,
+    PaymentReconcilerService,
+    CommerceIntegrityService,
   ],
 })
 export class OrdersModule {}
