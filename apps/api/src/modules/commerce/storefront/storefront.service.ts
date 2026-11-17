@@ -80,6 +80,13 @@ import {
 export const STORE_NOT_AVAILABLE = 'Esta tienda no está disponible.';
 
 /** Un negocio dado de baja o suspendido no tiene tienda pública, esté como esté la tienda. */
+/** C3.5 — Negocio suspendido o inactivo: el seguimiento queda en solo lectura. */
+export function trackingReadOnly(store: StoreWithBusiness): boolean {
+  return (
+    !store.business.isActive || BUSINESS_OFFLINE.includes(store.business.status)
+  );
+}
+
 export const BUSINESS_OFFLINE: BusinessStatus[] = [
   BusinessStatus.INACTIVE,
   BusinessStatus.SUSPENDED,
@@ -170,9 +177,11 @@ export class StorefrontService {
       where: { subdomain },
       include: { business: { select: BUSINESS_FIELDS } },
     });
-    if (!store || !isModuleEnabled(store.status) || !store.business.isActive) {
-      throw new NotFoundException(STORE_NOT_AVAILABLE);
-    }
+    // C3.5 — El seguimiento NO depende de la publicación ni de que Commerce
+    // siga encendido: un comprador consulta su pedido igual. Si el negocio
+    // está suspendido o inactivo, el servicio lo muestra en solo lectura
+    // (`trackingReadOnly`). Un negocio eliminado borra sus pedidos (404).
+    if (!store) throw new NotFoundException(STORE_NOT_AVAILABLE);
     return store;
   }
 

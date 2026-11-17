@@ -1,4 +1,5 @@
 import {
+  trackingAvailable,
   trackingSecret,
   trackingToken,
   trackingTokenHash,
@@ -20,9 +21,17 @@ describe('enlace de seguimiento', () => {
     expect(trackingTokenHash(a)).not.toContain(a);
   });
 
-  it('en producción exige un secreto propio', () => {
+  it('en producción exige un secreto propio; sin él, el seguimiento queda apagado (no rompe la API)', () => {
+    expect(trackingAvailable({ NODE_ENV: 'production' })).toBe(false);
+    expect(
+      trackingAvailable({
+        NODE_ENV: 'production',
+        COMMERCE_TRACKING_SECRET: 'corta',
+      }),
+    ).toBe(false);
+    expect(trackingAvailable({ NODE_ENV: 'development' })).toBe(true);
     expect(() => trackingSecret({ NODE_ENV: 'production' })).toThrow(
-      /COMMERCE_TRACKING_SECRET/,
+      /TRACKING_UNAVAILABLE/,
     );
     expect(
       trackingSecret({

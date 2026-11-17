@@ -22,6 +22,7 @@ export type OrderEventType =
   | 'order_rejected'
   | 'order_preparing'
   | 'order_ready'
+  | 'order_ready_for_delivery'
   | 'order_out_for_delivery'
   | 'order_fulfilled'
   | 'order_completed'
@@ -45,6 +46,7 @@ const OUTBOX_TYPES = new Set<OrderEventType>([
   'order_rejected',
   'order_preparing',
   'order_ready',
+  'order_ready_for_delivery',
   'order_out_for_delivery',
   'order_fulfilled',
   'order_completed',
@@ -132,6 +134,13 @@ export function outboxPayload(
             eligible: type === 'order_completed' && eligible,
             claimKey: `commerce_order_reward:${order.id}`,
             reversalKey: `commerce_order_reward_reversal:${order.id}`,
+            // C3.5 — Día local de la tienda en que se completó: con
+            // (businessId, customerId, localDay) el consumidor evita acreditar
+            // dos veces si ese mismo día el cliente también registró una
+            // visita presencial (regla de Flikker Pass, a definir en la integración).
+            localDay:
+              (extra.meta as { localDay?: string } | null | undefined)
+                ?.localDay ?? null,
           },
         }
       : {}),

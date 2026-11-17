@@ -48,7 +48,13 @@ export interface Actor {
 const VIEW_STATUSES = {
   new: ['PENDING_ACCEPTANCE', 'PENDING_PAYMENT'],
   active: ['ACCEPTED', 'PREPARING'],
-  ready: ['READY_FOR_PICKUP', 'OUT_FOR_DELIVERY', 'PICKED_UP', 'DELIVERED'],
+  ready: [
+    'READY_FOR_PICKUP',
+    'READY_FOR_DELIVERY',
+    'OUT_FOR_DELIVERY',
+    'PICKED_UP',
+    'DELIVERED',
+  ],
   history: [...FINAL_STATUSES],
 } as const;
 
@@ -487,6 +493,7 @@ export class OrdersService {
         data.preparingAt = now;
         break;
       case 'MARK_READY':
+      case 'MARK_READY_FOR_DELIVERY':
         data.readyAt = now;
         break;
       case 'DISPATCH':
@@ -567,7 +574,9 @@ export class OrdersService {
         reason: opts.reason,
         metadata: closing
           ? { releasedUnits, restockRequested: opts.restock }
-          : undefined,
+          : action === 'COMPLETE'
+            ? { localDay: await storeLocalDay(tx, order.storeId, now) }
+            : undefined,
       },
       now,
     );
@@ -1106,6 +1115,30 @@ function maskPhone(e164: string) {
 function maskEmail(email: string) {
   const [user, domain] = email.split('@');
   return `${user.slice(0, 1)}•••@${domain}`;
+}
+
+/** Día local (YYYY-MM-DD) de la tienda en un momento dado. */
+async function storeLocalDay(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  at: Date,
+) {
+  const store = await tx.commerceStore.findUnique({
+    where: { id: storeId },
+    select: { timezone: true, business: { select: { timezone: true } } },
+  });
+  const timeZone =
+    store?.timezone ?? store?.business.timezone ?? 'America/Montevideo';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(at);
+  } catch {
+    return at.toISOString().slice(0, 10);
+  }
 }
 
 /**

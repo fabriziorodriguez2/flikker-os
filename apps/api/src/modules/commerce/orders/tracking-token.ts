@@ -16,13 +16,34 @@ import { createHash, createHmac, timingSafeEqual } from 'crypto';
 export const TRACKING_TOKEN_DAYS = 120;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
+/**
+ * C3.5 — ¿Hay seguimiento? En desarrollo y tests siempre (clave derivada). En
+ * producción, solo con `COMMERCE_TRACKING_SECRET` de 32+ caracteres. Sin
+ * ella, la API arranca igual y el resto de Flikker funciona: el seguimiento
+ * responde "no disponible", los pedidos nuevos se crean sin enlace y los
+ * emails que lo necesitan quedan sin enviar (con el motivo registrado).
+ */
+export function trackingAvailable(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const secret = env.COMMERCE_TRACKING_SECRET;
+  return (
+    (Boolean(secret) && secret!.length >= 32) || env.NODE_ENV !== 'production'
+  );
+}
+
+export class TrackingUnavailableError extends Error {
+  constructor() {
+    super('TRACKING_UNAVAILABLE');
+  }
+}
+
 export function trackingSecret(env: NodeJS.ProcessEnv = process.env): string {
   const secret = env.COMMERCE_TRACKING_SECRET;
   if (secret && secret.length >= 32) return secret;
   if (env.NODE_ENV === 'production') {
-    throw new Error(
-      'Falta COMMERCE_TRACKING_SECRET (mínimo 32 caracteres) para los enlaces de seguimiento.',
-    );
+    // Nunca se llega acá si antes se consultó trackingAvailable().
+    throw new TrackingUnavailableError();
   }
   // Desarrollo y tests: derivado del secreto de sesión, nunca un literal fijo.
   return createHash('sha256')

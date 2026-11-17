@@ -36,6 +36,7 @@ import { ACTIVE_STATUSES, PENDING_STATUSES } from './order-state';
 import { decrementStock, type StockItem } from './order-stock';
 import { IDEMPOTENCY_KEY_PATTERN, type PlaceOrderDto } from './orders.dto';
 import {
+  trackingAvailable,
   trackingExpiry,
   trackingToken,
   trackingTokenHash,
@@ -62,8 +63,11 @@ export interface PlacedOrder {
   placedAt: string;
   estimatedReadyAt: string | null;
   test: boolean;
-  /** C3.4 — Token del enlace privado de seguimiento (solo viaja en esta respuesta). */
-  trackingToken: string;
+  /**
+   * C3.4 — Token del enlace privado de seguimiento (solo viaja en esta
+   * respuesta). Null si el seguimiento no está configurado (C3.5).
+   */
+  trackingToken: string | null;
 }
 
 export interface PlaceOrderResult {
@@ -364,7 +368,9 @@ export class OrderPlacementService {
         storeId: store.id,
         number: Number(number),
         test,
-        trackingTokenHash: trackingTokenHash(trackingToken(orderId, 1)),
+        trackingTokenHash: trackingAvailable()
+          ? trackingTokenHash(trackingToken(orderId, 1))
+          : null,
         trackingTokenVersion: 1,
         trackingTokenExpiresAt: trackingExpiry(now),
         idempotencyKey: key,
@@ -609,7 +615,9 @@ function placedView(order: {
     placedAt: order.placedAt.toISOString(),
     estimatedReadyAt: order.estimatedReadyAt?.toISOString() ?? null,
     test: order.test,
-    trackingToken: trackingToken(order.id, order.trackingTokenVersion),
+    trackingToken: trackingAvailable()
+      ? trackingToken(order.id, order.trackingTokenVersion)
+      : null,
   };
 }
 

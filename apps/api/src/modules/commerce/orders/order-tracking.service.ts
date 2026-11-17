@@ -2,6 +2,7 @@ import {
   ConflictException,
   GoneException,
   Injectable,
+  ServiceUnavailableException,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { normalizeBuyerPhone } from '../storefront/checkout-rules';
 import type { StorefrontMode } from '../storefront/storefront-views';
 import {
   StorefrontService,
+  trackingReadOnly,
   type StoreWithBusiness,
 } from '../storefront/storefront.service';
 import { recordOrderEvent } from './order-events';
@@ -25,6 +27,7 @@ import { trackingUrl } from '../notifications/order-notifications.sender';
 import {
   isTrackingTokenShape,
   sameToken,
+  trackingAvailable,
   trackingToken,
   trackingTokenHash,
 } from './tracking-token';
@@ -80,6 +83,10 @@ const STATUS_TEXT: Record<
     title: 'Listo para retirar',
     detail: 'Ya podés pasar a buscarlo.',
   },
+  READY_FOR_DELIVERY: {
+    title: 'Listo para salir',
+    detail: 'Tu pedido está listo y sale en breve hacia tu dirección.',
+  },
   OUT_FOR_DELIVERY: {
     title: 'En camino',
     detail: 'Tu pedido salió y va hacia tu dirección.',
@@ -98,10 +105,30 @@ const STATUS_TEXT: Record<
   },
 };
 
+const NO_ACTIONS = {
+  cancel: false,
+  requestCancellation: false,
+  requestReturn: false,
+  reportDeliveryIssue: false,
+  withdraw: false,
+};
+
+function assertOperable(store: StoreWithBusiness) {
+  if (trackingReadOnly(store)) {
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'STORE_UNAVAILABLE',
+      message:
+        'El comercio no está operando en Flikker en este momento. Escribile por sus datos de contacto.',
+    });
+  }
+}
+
 const REQUESTS_AFTER_ACCEPT = [
   'ACCEPTED',
   'PREPARING',
   'READY_FOR_PICKUP',
+  'READY_FOR_DELIVERY',
   'OUT_FOR_DELIVERY',
 ];
 const FULFILLED = ['PICKED_UP', 'DELIVERED', 'COMPLETED'];
@@ -141,6 +168,7 @@ export class OrderTrackingService {
     mode: StorefrontMode,
     now = new Date(),
   ) {
+    if (!trackingAvailable()) throw trackingUnavailable();
     if (!isTrackingTokenShape(token)) throw new NotFoundException(NOT_FOUND);
     const order = await this.prisma.commerceOrder.findFirst({
       where: {
@@ -217,7 +245,8 @@ export class OrderTrackingService {
     const openTypes = new Set(
       order.requests.filter((r) => r.status === 'OPEN').map((r) => r.type),
     );
-    const actions = this.actions(order, openTypes);
+    const readOnly = trackingReadOnly(store);
+    const actions = readOnly ? NO_ACTIONS : this.actions(order, openTypes);
     return {
       version: order.version,
       updatedAt: order.updatedAt.toISOString(),
@@ -284,6 +313,8 @@ export class OrderTrackingService {
         storeResponse: r.storeResponse,
       })),
       actions,
+      // Negocio suspendido: se ve el pedido y el contacto, sin acciones.
+      readOnly,
       withdrawal: {
         summary: withdrawal?.summary ?? null,
         deadline: deadline?.toISOString() ?? null,
@@ -301,8 +332,9 @@ export class OrderTrackingService {
       ACCEPTED: order.acceptedAt,
       PREPARING: order.preparingAt,
       READY_FOR_PICKUP: order.readyAt,
-      // Delivery: "Listo" es el momento en que sale (no hay un paso intermedio en el motor).
-      READY: order.outForDeliveryAt,
+      // Delivery (C3.5): "Listo para salir" es un paso propio. Pedidos
+      // anteriores, o si el comercio lo salteó, se marca con la salida.
+      READY: order.readyAt ?? order.outForDeliveryAt,
       OUT_FOR_DELIVERY: order.outForDeliveryAt,
       PICKED_UP: order.fulfilledAt,
       DELIVERED: order.fulfilledAt,
@@ -422,6 +454,7 @@ export class OrderTrackingService {
     now = new Date(),
   ) {
     const order = await this.find(store, token, mode, now);
+    assertOperable(store);
     if (order.status === 'CANCELLED' && order.closedBy === 'BUYER')
       return this.view(store, token, mode, now);
     if (!PENDING_STATUSES.includes(order.status)) {
@@ -524,6 +557,7 @@ export class OrderTrackingService {
     now = new Date(),
   ) {
     const order = await this.find(store, token, mode, now);
+    assertOperable(store);
     const open = await this.prisma.commerceOrderRequest.findMany({
       where: { orderId: order.id, status: 'OPEN' },
       select: { type: true },
@@ -622,6 +656,7 @@ export class OrderTrackingService {
         'ACCEPTED',
         'PREPARING',
         'READY_FOR_PICKUP',
+        'READY_FOR_DELIVERY',
         'OUT_FOR_DELIVERY',
         ...FULFILLED,
       ].includes(order.status)
@@ -699,6 +734,7 @@ export class OrderTrackingService {
       include: { store: { select: { subdomain: true } } },
     });
     if (!order) throw new NotFoundException('Pedido no encontrado.');
+    if (!trackingAvailable()) throw trackingUnavailable();
     const version = order.trackingTokenVersion + 1;
     const token = trackingToken(order.id, version);
     await this.prisma.$transaction([
@@ -732,6 +768,14 @@ export class OrderTrackingService {
       expiresAt: new Date(now.getTime() + 120 * 86_400_000).toISOString(),
     };
   }
+}
+
+function trackingUnavailable() {
+  return new ServiceUnavailableException({
+    statusCode: 503,
+    code: 'TRACKING_UNAVAILABLE',
+    message: 'El seguimiento de pedidos no está disponible en este momento.',
+  });
 }
 
 function receiptView(r: {

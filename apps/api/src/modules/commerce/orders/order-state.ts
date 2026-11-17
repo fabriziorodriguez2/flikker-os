@@ -39,6 +39,7 @@ export const ACTIVE_STATUSES: readonly OrderStatus[] = [
   'ACCEPTED',
   'PREPARING',
   'READY_FOR_PICKUP',
+  'READY_FOR_DELIVERY',
   'OUT_FOR_DELIVERY',
 ];
 
@@ -63,6 +64,7 @@ export type StaffAction =
   | 'REJECT'
   | 'START_PREPARING'
   | 'MARK_READY'
+  | 'MARK_READY_FOR_DELIVERY'
   | 'DISPATCH'
   | 'MARK_PICKED_UP'
   | 'MARK_DELIVERED'
@@ -74,6 +76,7 @@ export const STAFF_ACTIONS: readonly StaffAction[] = [
   'REJECT',
   'START_PREPARING',
   'MARK_READY',
+  'MARK_READY_FOR_DELIVERY',
   'DISPATCH',
   'MARK_PICKED_UP',
   'MARK_DELIVERED',
@@ -132,8 +135,19 @@ export const ACTION_RULES: Record<StaffAction, ActionRule> = {
     event: 'order_ready',
     label: 'Listo para retirar',
   },
-  DISPATCH: {
+  // C3.5 — Delivery: "listo para salir" es un paso propio (se puede saltear,
+  // como "en preparación", para comercios simples).
+  MARK_READY_FOR_DELIVERY: {
     from: ['ACCEPTED', 'PREPARING'],
+    to: 'READY_FOR_DELIVERY',
+    fulfillment: 'DELIVERY',
+    roles: OPERATORS,
+    reasonRequired: false,
+    event: 'order_ready_for_delivery',
+    label: 'Listo para salir',
+  },
+  DISPATCH: {
+    from: ['ACCEPTED', 'PREPARING', 'READY_FOR_DELIVERY'],
     to: 'OUT_FOR_DELIVERY',
     fulfillment: 'DELIVERY',
     roles: OPERATORS,
@@ -169,7 +183,13 @@ export const ACTION_RULES: Record<StaffAction, ActionRule> = {
     label: 'Completar',
   },
   CANCEL: {
-    from: ['ACCEPTED', 'PREPARING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY'],
+    from: [
+      'ACCEPTED',
+      'PREPARING',
+      'READY_FOR_PICKUP',
+      'READY_FOR_DELIVERY',
+      'OUT_FOR_DELIVERY',
+    ],
     to: 'CANCELLED',
     roles: MANAGERS,
     reasonRequired: true,
@@ -276,6 +296,7 @@ export const CASH_CONFIRMABLE: readonly OrderStatus[] = [
   'ACCEPTED',
   'PREPARING',
   'READY_FOR_PICKUP',
+  'READY_FOR_DELIVERY',
   'OUT_FOR_DELIVERY',
   'PICKED_UP',
   'DELIVERED',
@@ -390,6 +411,7 @@ export const STATUS_LABELS: Record<OrderStatus, string> = {
   ACCEPTED: 'Aceptado',
   PREPARING: 'En preparación',
   READY_FOR_PICKUP: 'Listo para retirar',
+  READY_FOR_DELIVERY: 'Listo para salir',
   OUT_FOR_DELIVERY: 'En camino',
   PICKED_UP: 'Retirado',
   DELIVERED: 'Entregado',
@@ -414,6 +436,7 @@ export function deliveryStatus(
   order: OrderFacts & { closeReason?: string | null },
 ):
   | 'NOT_STARTED'
+  | 'READY'
   | 'OUT_FOR_DELIVERY'
   | 'DELIVERED'
   | 'FAILED'
@@ -421,6 +444,8 @@ export function deliveryStatus(
   | null {
   if (order.fulfillment !== 'DELIVERY') return null;
   switch (order.status) {
+    case 'READY_FOR_DELIVERY':
+      return 'READY';
     case 'OUT_FOR_DELIVERY':
       return 'OUT_FOR_DELIVERY';
     case 'DELIVERED':
