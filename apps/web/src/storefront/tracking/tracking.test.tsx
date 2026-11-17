@@ -98,3 +98,14 @@ describe("C3.4 — seguimiento del comprador", () => {
     expect(publicLinks("cafe", true).withdrawal).toBe("/arrepentimiento");
   });
 });
+
+describe("C3.5 — recuperar el enlace", () => {
+  it("pide número y teléfono o email, sin prometer verificación por SMS", () => {
+    const { RecoverForm } = jest.requireActual("./tracking-view") as typeof import("./tracking-view");
+    const html = renderToStaticMarkup(<RecoverForm endpoint="/api/storefront/cafe/orders/recover" />);
+    expect(html).toContain("Recuperar mi enlace");
+    expect(html).toContain("Número de pedido");
+    expect(html).toContain("Teléfono o email que usaste al comprar");
+    expect(html).not.toMatch(/SMS|código/i);
+  });
+});

@@ -30,6 +30,76 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/**
+ * C3.5 — Recuperar el enlace: número de pedido + teléfono o email del pedido.
+ * La respuesta es siempre la misma (no revela si el pedido existe); el enlace
+ * nuevo va SOLO al email del pedido. Sin email: lo reenvía el comercio, que
+ * verifica antes. No hay verificación por SMS todavía y no se simula.
+ */
+export function RecoverForm({ endpoint }: { endpoint: string }) {
+  const id = useId();
+  const [number, setNumber] = useState("");
+  const [contact, setContact] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  return (
+    <form
+      className="mx-auto mt-6 grid max-w-[380px] gap-2 text-left"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            referrerPolicy: "no-referrer",
+            body: JSON.stringify({ number: Number(number), contact }),
+          });
+          const data = (await res.json().catch(() => null)) as { message?: string } | null;
+          setMessage(res.ok && data?.message ? data.message : "No pudimos procesarlo ahora. Probá de nuevo en unos minutos.");
+        } catch {
+          setMessage("Sin conexión. Probá de nuevo en un momento.");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h2 className="text-[15px] font-semibold">Recuperar mi enlace</h2>
+      <label htmlFor={`${id}-n`} className="text-[13.5px] font-semibold">
+        Número de pedido
+      </label>
+      <input
+        id={`${id}-n`}
+        inputMode="numeric"
+        required
+        pattern="[0-9]{1,8}"
+        value={number}
+        onChange={(e) => setNumber(e.target.value.replace(/D/g, ""))}
+        className="h-11 rounded-[14px] bg-[var(--sf-surface)] px-3 text-[15px] ring-1 ring-black/15 focus:outline-none focus:ring-2 focus:ring-[var(--sf-accent)]"
+      />
+      <label htmlFor={`${id}-c`} className="text-[13.5px] font-semibold">
+        Teléfono o email que usaste al comprar
+      </label>
+      <input
+        id={`${id}-c`}
+        required
+        maxLength={254}
+        autoComplete="tel"
+        value={contact}
+        onChange={(e) => setContact(e.target.value)}
+        className="h-11 rounded-[14px] bg-[var(--sf-surface)] px-3 text-[15px] ring-1 ring-black/15 focus:outline-none focus:ring-2 focus:ring-[var(--sf-accent)]"
+      />
+      <button type="submit" className={`${primary} mt-1`} disabled={busy}>
+        {busy ? "Enviando…" : "Enviarme el enlace"}
+      </button>
+      <p role="status" className="text-[13.5px] text-[#3d3731]">
+        {message}
+      </p>
+    </form>
+  );
+}
+
 /** Pasos del pedido: lista ordenada, el actual marcado para lectores de pantalla. */
 export function Steps({ view, timeZone }: { view: TrackingView; timeZone?: string }) {
   return (
@@ -227,6 +297,7 @@ export default function TrackingViewClient({
         <h1 className="sf-display text-[26px] font-semibold">{text[0]}</h1>
         <p className="mt-2 text-[15px] text-[#5e574f]">{text[1]}</p>
         <p className="mt-2 text-[13px] text-[#6b645c]">El comercio verifica que el pedido sea tuyo antes de reenviarte el enlace.</p>
+        {load.kind !== "unavailable" && links.recoverApi && !standalone ? <RecoverForm endpoint={links.recoverApi} /> : null}
         {standalone || !storeName ? null : (
           <Link href={links.home} className={`${secondary} mt-6`}>
             Ir a {storeName}

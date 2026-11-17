@@ -860,7 +860,7 @@ function TrackingLink({ orderId }: { orderId: string }) {
         </>
       ) : (
         <>
-          <p className="text-xs text-[color:var(--panel-text-muted)]">Si el comprador perdió su enlace, generá uno nuevo y mandáselo. El anterior deja de funcionar.</p>
+          <p className="text-xs text-[color:var(--panel-text-muted)]">Si el comprador perdió su enlace, generá uno nuevo y mandáselo. El anterior deja de funcionar. Antes, verificá que quien lo pide es el comprador (nombre, qué pidió y el teléfono del pedido): el enlace muestra el pedido.</p>
           <div>
             <Button
               size="sm"
