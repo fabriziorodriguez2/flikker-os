@@ -45,6 +45,7 @@ import { PolicyModule } from './modules/policy/policy.module';
 import { CommerceModule } from './modules/commerce/commerce.module';
 import { StorefrontModule } from './modules/commerce/storefront/storefront.module';
 import { OrdersModule } from './modules/commerce/orders/orders.module';
+import { CommercePaymentsModule } from './modules/commerce/payments/commerce-payments.module';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 
 @Module({
@@ -94,6 +95,7 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
     CommerceModule,
     StorefrontModule,
     OrdersModule,
+    CommercePaymentsModule,
   ],
   controllers: [AppController],
 })
