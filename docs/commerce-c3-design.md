@@ -1,6 +1,6 @@
 # Flikker Commerce — C3: carrito, checkout y pedidos (diseño técnico)
 
-Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito), C3.2 (checkout y cotización final) y C3.3 (motor de pedidos y Commerce → Pedidos) implementados. Los pedidos solo se crean desde la vista previa privada, marcados como de prueba; la tienda pública sigue sin vender (`PUBLIC_CART_ENABLED` apagado) y no se cobra nada. C3.4 y C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
+Estado: **diseño aprobado el 2026-11-16 con las decisiones D1–D6 (§14). C3.1 (carrito), C3.2 (checkout), C3.3 (motor de pedidos y Commerce → Pedidos) y C3.4 (avisos, tiempo real, seguimiento y solicitudes del comprador) implementados. Los pedidos solo se crean desde la vista previa privada, como pedidos de prueba aislados; la tienda pública sigue sin vender (`PUBLIC_CART_ENABLED` apagado), no se cobra nada y ningún email sale de verdad. C3.5 sin implementar.** Rama local `commerce/c1`, sin push ni deploy. Antes de este documento se cerraron dos pendientes de C2 (ver §0).
 
 Principios que guían todo el diseño:
 
@@ -359,7 +359,7 @@ Una solicitud **nunca se rechaza sola**: siempre la decide una persona del comer
 | C3.1 | — | Sin base de datos |
 | C3.2 | `20261217090000_commerce_checkout` (hecha, solo local) | Valor `COMMERCE_CHECKOUT` en `ConsentSource`; `payment_methods`; `orders_paused_at/until/reason` |
 | C3.3 | `20261218090000_commerce_orders` (hecha, solo local) | Pedidos, líneas, historial, outbox, reservas, pagos, claves de idempotencia, solicitudes, enums y columnas de la tienda (`next_order_number`, `acceptance_timeout_minutes`, `attention_alert_minutes`, `operators_can_confirm_cash`), con `CHECK` de montos y cantidades |
-| C3.4 | `…_commerce_order_notifications` | Outbox, suscripciones push y reclamos de compras de invitado |
+| C3.4 | `20261219090000_commerce_notifications` y `20261219100000_commerce_test_order_numbering` (hechas, solo locales) | Avisos, alertas del panel, arrendamiento y dead-letter del outbox, enlace de seguimiento, numeración de prueba, tipo `DELIVERY_ISSUE` y una solicitud abierta por tipo. Suscripciones push y reclamos de compras de invitado quedan para después |
 | C3.5 | `…_commerce_payment_events` | Registro de webhooks, para dejarlo listo para C4 |
 
 ### 4.2 Snapshot histórico
@@ -582,6 +582,17 @@ Así, un reintento, un job que corre dos veces o una cancelación que coincide c
 ---
 
 ## 6. Notificaciones y seguimiento (C3.4)
+
+> **Implementado (2026-11-16)** en `apps/api/src/modules/commerce/notifications/` y `orders/order-tracking.service.ts`; migraciones `20261219090000_commerce_notifications` y `20261219100000_commerce_test_order_numbering` (solo locales). Lo que quedó, y en qué difiere de lo que sigue abajo:
+> - **Pedidos de prueba aislados:** no reservan ni descuentan stock, no ocupan capacidad, tienen numeración propia, nunca generan emails (quedan `SKIPPED / TEST_ORDER`) y no son elegibles para fidelización. Las métricas de operación cuentan solo pedidos reales.
+> - **Procesador del outbox** (no un worker de BullMQ): un bucle cada 5 s en cada instancia de la API, coordinado en la base (`FOR UPDATE SKIP LOCKED` + arrendamiento `locked_until`), idempotente (alertas y avisos con `dedupe_key` única), backoff 15 s → 1 h, `DEAD` a los 8 intentos y reencolado por un administrador de Flikker. El mismo bucle corre los vencimientos y las alertas por tiempo cada 30 s. No depende de Redis.
+> - **Avisos al comprador por email** con una abstracción de proveedor: `simulated` por defecto (no sale nada; la bandeja de pruebas nunca guarda el enlace) y Resend (el que ya usa Flikker) solo con `COMMERCE_EMAIL_PROVIDER=resend`. Clave de idempotencia al proveedor = id del aviso. Un aviso agotado genera la alerta "No pudimos avisarle al comprador".
+> - **Alertas del panel** (`commerce_store_alerts`): nuevo pedido, sin responder (minutos configurables), por vencer (3 min antes; solo pedidos que pueden vencer), solicitudes (cancelación, devolución, arrepentimiento, problema con la entrega), pago a revisar y aviso fallido. Estados nuevo → visto → gestionado.
+> - **Tiempo real por SSE** (`GET /commerce/orders/events`): lee las alertas de la base por `seq`; al reconectar se recupera desde la base; respaldo por consulta (15 s, o 60 s con el tiempo real activo). Sonido solo si la persona lo activa en la sesión, una vez por alerta.
+> - **Seguimiento** en `{sub}.flikker.uy/pedido/{token}`: token = HMAC(secreto del servidor, id del pedido + versión), en la base solo su hash; vence a los 120 días (410); el comercio puede generar uno nuevo (invalida el anterior). La página se actualiza sola por consulta periódica (10 s; espera creciente sin conexión), no por SSE público. **Delivery:** el paso "Listo" se marca al salir el pedido, porque el motor no tiene un estado intermedio "listo para salir".
+> - **Solicitudes del comprador** desde el seguimiento, con comprobante y una sola abierta por tipo; nuevo tipo `DELIVERY_ISSUE`. **Botón de arrepentimiento** en el pie de la tienda y su página; la API pública queda apagada (404) hasta que haya compras públicas.
+> - **Recuperar el enlace:** número + celular o email; la respuesta siempre es la misma y el enlace se manda solo al email registrado en el pedido. Sin email, el comercio genera uno nuevo desde el panel.
+> - **Mi Flikker:** sin cambios de sesión entre dominios. Queda para después la vinculación por código al celular del pedido (D4, §8) con tokens de corta duración.
 
 **Mecanismo único:** el **outbox** (`CommerceOrderNotification`).
 - La transición escribe las notificaciones en su propia transacción. Un worker las envía con reintentos y backoff.
