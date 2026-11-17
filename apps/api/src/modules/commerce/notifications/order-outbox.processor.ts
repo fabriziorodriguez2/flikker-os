@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'crypto';
 import { hostname } from 'os';
 import { Prisma, type CommerceOrderOutbox } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { scopeSql } from './claim-scope';
 import { templateForEvent } from './commerce-mail-templates';
 import { OrderAlertsService, type AlertKind } from './order-alerts.service';
 
@@ -45,6 +46,8 @@ const REQUEST_TEXT: Record<string, string> = {
 };
 const ATTENTION_TEXT: Record<string, string> = {
   PAID_UNANSWERED: 'cobrado y sin responder',
+  PAYMENT_UNKNOWN: 'el proveedor no confirma el pago',
+  PAYMENT_STUCK: 'el pago sigue sin resolverse',
   AMOUNT_MISMATCH: 'el monto pagado no coincide',
   PAID_AFTER_CLOSE: 'pago recibido después de cerrar',
   DUPLICATE_PAYMENT: 'pago duplicado',
@@ -90,6 +93,7 @@ export class OrderOutboxProcessor {
     worker: string,
     limit = 20,
     now = new Date(),
+    businessIds?: string[],
   ): Promise<CommerceOrderOutbox[]> {
     return this.prisma.$queryRaw<CommerceOrderOutbox[]>`
       UPDATE commerce_order_outbox o
@@ -98,8 +102,9 @@ export class OrderOutboxProcessor {
              attempts = o.attempts + 1
        WHERE o.id IN (
          SELECT id FROM commerce_order_outbox
-          WHERE (status IN ('PENDING', 'FAILED') AND available_at <= ${now})
-             OR (status = 'PROCESSING' AND locked_until < ${now})
+          WHERE ((status IN ('PENDING', 'FAILED') AND available_at <= ${now})
+             OR (status = 'PROCESSING' AND locked_until < ${now}))
+            ${scopeSql(businessIds)}
           ORDER BY created_at
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED)
@@ -107,13 +112,18 @@ export class OrderOutboxProcessor {
                 o.dedupe_key AS "dedupeKey", o.payload, o.status, o.attempts,
                 o.available_at AS "availableAt", o.created_at AS "createdAt",
                 o.locked_by AS "lockedBy", o.locked_until AS "lockedUntil",
-                o.requeued_count AS "requeuedCount", o.dispatched_at AS "dispatchedAt",
+                o.requeued_count AS "requeuedCount", o.dispatched_at AS "dispatchedAt", o.seq,
                 o.last_error AS "lastError"`;
   }
 
   /** Una vuelta: toma un lote y lo procesa. Devuelve cuántos despachó. */
-  async processOnce(worker = workerId(), limit = 20, now = new Date()) {
-    const batch = await this.claim(worker, limit, now);
+  async processOnce(
+    worker = workerId(),
+    limit = 20,
+    now = new Date(),
+    businessIds?: string[],
+  ) {
+    const batch = await this.claim(worker, limit, now, businessIds);
     let dispatched = 0;
     let failed = 0;
     for (const event of batch) {
@@ -291,8 +301,8 @@ export class OrderOutboxProcessor {
         ? 'NO_EMAIL'
         : null;
     await tx.$executeRaw`
-      INSERT INTO commerce_notifications (id, business_id, order_id, outbox_id, channel, template, dedupe_key, recipient_hash, status, skip_reason, attempts, next_attempt_at, created_at, updated_at)
-      VALUES (gen_random_uuid(), ${order.businessId}, ${order.id}, ${event.id}, 'EMAIL', ${template},
+      INSERT INTO commerce_notifications (id, business_id, order_id, outbox_id, event_seq, channel, template, dedupe_key, recipient_hash, status, skip_reason, attempts, next_attempt_at, created_at, updated_at)
+      VALUES (gen_random_uuid(), ${order.businessId}, ${order.id}, ${event.id}, ${event.seq}, 'EMAIL', ${template},
               ${`${event.dedupeKey}:EMAIL:BUYER`},
               ${order.buyerEmail ? createHash('sha256').update(order.buyerEmail).digest('hex') : null},
               ${skipReason ? 'SKIPPED' : 'PENDING'}::"CommerceNotificationStatus", ${skipReason}, 0, ${now}, ${now}, ${now})

@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { CommerceNotification } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { scopeSql } from './claim-scope';
 import { commerceStoreDomain } from '../commerce.service';
-import { trackingToken } from '../orders/tracking-token';
+import { trackingAvailable, trackingToken } from '../orders/tracking-token';
 import {
   COMMERCE_MAILER,
   TransientMailError,
@@ -13,6 +14,12 @@ import { OrderAlertsService } from './order-alerts.service';
 import { backoffSeconds } from './order-outbox.processor';
 
 export const NOTIFICATION_MAX_ATTEMPTS = 6;
+/** Avisos de avance: no tienen sentido si el pedido ya se cerró. */
+const PROGRESS_TEMPLATES = new Set([
+  'ORDER_ACCEPTED',
+  'ORDER_READY',
+  'ORDER_OUT_FOR_DELIVERY',
+]);
 const LEASE_SECONDS = 120;
 
 /** URL del seguimiento en la tienda (`{sub}.flikker.uy/pedido/{token}`). */
@@ -49,7 +56,12 @@ export class OrderNotificationsSender {
     @Inject(COMMERCE_MAILER) private readonly mailer: CommerceMailer,
   ) {}
 
-  async claim(worker: string, limit = 20, now = new Date()) {
+  async claim(
+    worker: string,
+    limit = 20,
+    now = new Date(),
+    businessIds?: string[],
+  ) {
     return this.prisma.$queryRaw<{ id: string; attempts: number }[]>`
       UPDATE commerce_notifications n
          SET status = 'SENDING', locked_by = ${worker},
@@ -57,16 +69,43 @@ export class OrderNotificationsSender {
              attempts = n.attempts + 1, updated_at = ${now}
        WHERE n.id IN (
          SELECT id FROM commerce_notifications
-          WHERE (status IN ('PENDING', 'FAILED') AND next_attempt_at <= ${now})
-             OR (status = 'SENDING' AND locked_until < ${now})
+          WHERE ((status IN ('PENDING', 'FAILED') AND next_attempt_at <= ${now})
+             OR (status = 'SENDING' AND locked_until < ${now}))
+            AND (event_seq IS NULL OR NOT EXISTS (
+              SELECT 1 FROM commerce_notifications e
+               WHERE e.order_id = commerce_notifications.order_id
+                 AND e.event_seq IS NOT NULL
+                 AND e.event_seq < commerce_notifications.event_seq
+                 AND e.status IN ('PENDING', 'FAILED', 'SENDING')))
+            ${scopeSql(businessIds)}
           ORDER BY created_at
           LIMIT ${limit}
           FOR UPDATE SKIP LOCKED)
       RETURNING n.id, n.attempts`;
   }
 
-  async sendOnce(worker: string, limit = 20, now = new Date()) {
-    const batch = await this.claim(worker, limit, now);
+  /** Vuelve a la cola un aviso agotado (acción de administración, idempotente). */
+  async retry(notificationId: string, now = new Date()) {
+    const r = await this.prisma.commerceNotification.updateMany({
+      where: { id: notificationId, status: 'DEAD' },
+      data: {
+        status: 'PENDING',
+        attempts: 0,
+        nextAttemptAt: now,
+        errorClass: null,
+        lockedUntil: null,
+      },
+    });
+    return r.count === 1;
+  }
+
+  async sendOnce(
+    worker: string,
+    limit = 20,
+    now = new Date(),
+    businessIds?: string[],
+  ) {
+    const batch = await this.claim(worker, limit, now, businessIds);
     let sent = 0;
     let failed = 0;
     for (const { id } of batch) {
@@ -75,11 +114,11 @@ export class OrderNotificationsSender {
       });
       try {
         const message = await this.compose(n);
-        if (!message) {
+        if ('skip' in message) {
           await this.finish(
             n,
             worker,
-            { status: 'SKIPPED', skipReason: 'NO_LONGER_APPLIES' },
+            { status: 'SKIPPED', skipReason: message.skip },
             now,
           );
           continue;
@@ -186,7 +225,16 @@ export class OrderNotificationsSender {
       !order.store.subdomain ||
       order.piiAnonymizedAt
     )
-      return null;
+      return { skip: 'NO_LONGER_APPLIES' as const };
+    // C3.5 — Un aviso de avance que llega tarde (el pedido ya se cerró) no se
+    // manda: el comprador nunca recibe "aceptado" después de "cancelado".
+    if (
+      PROGRESS_TEMPLATES.has(n.template) &&
+      ['CANCELLED', 'REJECTED', 'EXPIRED'].includes(order.status)
+    ) {
+      return { skip: 'SUPERSEDED' as const };
+    }
+    if (!trackingAvailable()) return { skip: 'TRACKING_UNAVAILABLE' as const };
     const outbox = n.outboxId
       ? await this.prisma.commerceOrderOutbox.findUnique({
           where: { id: n.outboxId },
