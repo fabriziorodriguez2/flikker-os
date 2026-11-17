@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 /**
  * C3.4 — Avisos del panel: tipos y reglas puras (sonido, reconexión,
  * estados). La base es la fuente de verdad; el tiempo real solo avisa.
@@ -83,6 +85,17 @@ export function savePlayed(played: Set<string>) {
   } catch {
     /* sin almacenamiento: solo se pierde el recuerdo entre recargas */
   }
+}
+
+const noopSubscribe = () => () => undefined;
+
+/**
+ * "La última vez tenía el sonido activado" (para sugerir reactivarlo). Se lee
+ * recién en el navegador: el HTML del servidor siempre dice que no, así no
+ * hay diferencia al hidratar.
+ */
+export function useSoundHint(): boolean {
+  return useSyncExternalStore(noopSubscribe, loadSoundPreference, () => false);
 }
 
 export function loadSoundPreference(): boolean {

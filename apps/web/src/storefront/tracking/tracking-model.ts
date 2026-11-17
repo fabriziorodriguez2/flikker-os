@@ -5,23 +5,27 @@ import type { BuyerRequestType, TrackingView } from "../contract";
  * El servidor decide qué se puede hacer; acá solo se arma la pantalla.
  */
 
-export const REQUEST_TEXT: Record<BuyerRequestType, { action: string; title: string; hint: string }> = {
+export const REQUEST_TEXT: Record<BuyerRequestType, { label: string; action: string; title: string; hint: string }> = {
   CANCELLATION: {
+    label: "Cancelación",
     action: "Pedir la cancelación",
     title: "Pedir la cancelación",
     hint: "El comercio ya aceptó tu pedido. Le llega tu pedido de cancelación y te responde acá.",
   },
   RETURN: {
+    label: "Devolución",
     action: "Pedir una devolución",
     title: "Pedir una devolución",
     hint: "Contale qué pasó. El comercio te responde acá.",
   },
   DELIVERY_ISSUE: {
+    label: "Problema con la entrega",
     action: "Hubo un problema con la entrega",
     title: "Problema con la entrega",
     hint: "Contale al comercio qué pasó con la entrega.",
   },
   WITHDRAWAL: {
+    label: "Arrepentimiento",
     action: "Me arrepiento de la compra",
     title: "Derecho de arrepentimiento",
     hint: "No tenés que explicar el motivo. Queda registrado con fecha y hora.",

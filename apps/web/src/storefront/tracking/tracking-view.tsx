@@ -334,7 +334,7 @@ export default function TrackingViewClient({
             {view.requests.map((r) => (
               <li key={r.receiptNumber} className="rounded-[14px] bg-black/[0.03] px-3 py-2">
                 <p className="font-semibold">
-                  {REQUEST_TEXT[r.type].title} · {REQUEST_STATUS[r.status] ?? r.status}
+                  {REQUEST_TEXT[r.type].label} · {REQUEST_STATUS[r.status] ?? r.status}
                 </p>
                 <p className="text-[12.5px] text-[#6b645c]">Comprobante {r.receiptNumber}</p>
                 {r.storeResponse ? <p className="mt-1">Respuesta del comercio: {r.storeResponse}</p> : null}

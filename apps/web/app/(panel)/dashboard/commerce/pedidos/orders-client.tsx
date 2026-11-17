@@ -29,12 +29,12 @@ import { commerceRequest, COMMERCE_API } from "../configurar/setup-api";
 import AlertsCenter, { LiveStatus } from "./alerts-center";
 import {
   loadPlayed,
-  loadSoundPreference,
   mergeAlerts,
   savePlayed,
   saveSoundPreference,
   shouldPlay,
   unseenOrderIds,
+  useSoundHint,
   type AlertsList,
   type OrderAlert,
 } from "./alerts-model";
@@ -1062,7 +1062,7 @@ export default function OrdersClient() {
   // Lo que ya sonó en esta pestaña (sobrevive a recargas de la misma sesión).
   const [played] = useState(() => loadPlayed());
   // El sonido arranca apagado: se activa expresamente (los navegadores exigen un clic).
-  const [soundHint] = useState(() => loadSoundPreference());
+  const soundHint = useSoundHint();
 
   const onAlert = useCallback(
     (alert: OrderAlert) => {
