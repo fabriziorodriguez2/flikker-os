@@ -114,8 +114,9 @@ export function mpConfigFromEnv(
 
 /**
  * La vuelta del OAuth termina en el panel central: https (salvo localhost en
- * desarrollo), sin query ni fragmento (Mercado Pago exige una URL estática)
- * y nunca en un subdominio de tienda.
+ * desarrollo), sin query ni fragmento (Mercado Pago exige una URL estática),
+ * en el MISMO host que el panel (WEB_BASE_URL) y nunca en un subdominio de
+ * tienda (COMMERCE_STORE_DOMAIN): las sesiones no se comparten con tiendas.
  */
 export function isSafeRedirect(uri: string, env: NodeJS.ProcessEnv): boolean {
   let url: URL;
@@ -126,10 +127,39 @@ export function isSafeRedirect(uri: string, env: NodeJS.ProcessEnv): boolean {
   }
   if (url.search || url.hash || url.username || url.password) return false;
   const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-  if (url.protocol !== 'https:' && !(local && env.NODE_ENV !== 'production')) {
-    return false;
+  const dev = env.NODE_ENV !== 'production';
+  if (url.protocol !== 'https:' && !(local && dev)) return false;
+  if (!url.pathname.endsWith('/mercadopago/callback')) return false;
+  if (local && dev) return true;
+  const panelHost = hostOf(env.WEB_BASE_URL) ?? hostOf(env.APP_PUBLIC_URL);
+  if (!panelHost || url.hostname !== panelHost) return false;
+  const storeRoot = env.COMMERCE_STORE_DOMAIN?.trim().toLowerCase();
+  if (
+    storeRoot &&
+    url.hostname !== storeRoot &&
+    url.hostname.endsWith(`.${storeRoot}`)
+  ) {
+    // Un panel bajo el dominio de tiendas solo vale si es el host exacto del panel.
+    return (
+      url.hostname === panelHost && !isStoreLike(url.hostname, storeRoot, env)
+    );
   }
-  const storeRoot = env.COMMERCE_STORE_ROOT_DOMAIN?.trim().toLowerCase();
-  if (storeRoot && url.hostname.endsWith(`.${storeRoot}`)) return false;
-  return url.pathname.endsWith('/mercadopago/callback');
+  return true;
+}
+
+function hostOf(value: string | undefined): string | null {
+  try {
+    return value ? new URL(value).hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Subdominios reservados que nunca son tiendas (ver subdomain.ts). */
+function isStoreLike(host: string, storeRoot: string, env: NodeJS.ProcessEnv) {
+  const label = host.slice(0, -(storeRoot.length + 1));
+  const reserved = (env.COMMERCE_PANEL_SUBDOMAINS ?? 'app,panel,www')
+    .split(',')
+    .map((s) => s.trim());
+  return !reserved.includes(label);
 }

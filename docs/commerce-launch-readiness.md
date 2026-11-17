@@ -41,7 +41,7 @@ Cada ítem necesita **credenciales de desarrollo o sandbox** (nunca las de produ
 | **Supabase Storage (proyecto de desarrollo)** | Subida firmada, procesamiento, buckets público y privado, purga, caché pública | Probado con storage **local**; la integración Supabase tiene tests unitarios, no e2e real |
 | **Buckets** | `COMMERCE_STORAGE_PUBLIC_BUCKET` y `_PRIVATE_BUCKET` creados con las políticas correctas (lectura pública solo en el público) y `SUPABASE_STORAGE_ENVIRONMENT` separado por entorno | No creados en ningún entorno real |
 | **Email (Resend, cuenta de prueba)** | Envío real a casillas propias, `Idempotency-Key`, rebotes, dominio remitente (SPF/DKIM) | Solo mailer simulado |
-| **Mercado Pago (sandbox, C4)** | OAuth del comercio, preferencia, webhook firmado, `getPayment`, devoluciones | **No existe integración**; solo el proveedor simulado y el registro de avisos |
+| **Mercado Pago (sandbox, C4)** | OAuth del comercio, order/preferencia, webhook firmado, consulta del pago, devoluciones | **C4.1**: vinculación OAuth + PKCE de cada comercio implementada y probada con proveedor OAuth **simulado**; contratos de cobro y firma de webhooks definidos. Sin app de Mercado Pago de prueba: nada validado contra Mercado Pago (ver `docs/commerce-c4-mercadopago.md` §10) |
 | **Conciliación con MP sandbox** | Los 9 casos de §15.6 contra el sandbox, incluidos avisos repetidos y fuera de orden reales | Solo simulado |
 | **Geocodificación (Geoapify)** | Límites diarios y fallback | Clave de desarrollo, uso bajo |
 | **Dominio wildcard en staging** | `*.staging…` → web; cookies y CSP por subdominio; `STOREFRONT_PROXY_KEY` | Solo `localhost` |
@@ -55,7 +55,7 @@ Nada de esto se hizo. Cada paso necesita tu OK explícito.
 
 | Ítem | Detalle |
 |---|---|
-| **Migraciones** | 15 migraciones de Commerce, en orden: `20261119090000_commerce_c1_store_setup` → `20261220090100_commerce_status_consistency` (ver §5). Todas aditivas salvo los CHECK de `20261220090100`, que fallan si ya hubiera filas incoherentes (en producción no hay pedidos). Se aplican con `prisma migrate deploy` contra una **copia** primero. |
+| **Migraciones** | 16 migraciones de Commerce, en orden: `20261119090000_commerce_c1_store_setup` → `20261221090000_commerce_mp_accounts` (ver §5). Todas aditivas salvo los CHECK de `20261220090100`, que fallan si ya hubiera filas incoherentes (en producción no hay pedidos). Se aplican con `prisma migrate deploy` contra una **copia** primero. |
 | **Rollback** | Las migraciones no tienen `down` automático. Plan: (1) backup/PITR inmediatamente antes; (2) Commerce queda apagado por negocio (`CommerceStore.status`), así que las tablas nuevas sin uso no afectan al resto; (3) si hay que revertir, restaurar o bajar tablas `commerce_*` con un script revisado. Los CHECK se pueden quitar con `ALTER TABLE … DROP CONSTRAINT`. |
 | **Variables de entorno (API)** | Obligatorias para vender: `COMMERCE_TRACKING_SECRET` (32+), `COMMERCE_STORE_DOMAIN`, `COMMERCE_TRACKING_BASE_URL`, `COMMERCE_STORAGE_PROVIDER=supabase` + `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / buckets / `SUPABASE_STORAGE_ENVIRONMENT`, `STOREFRONT_PROXY_KEY`, `GEOAPIFY_API_KEY`. Para emails reales, `COMMERCE_EMAIL_PROVIDER=resend` (con su clave). **Nunca** `COMMERCE_PAYMENTS_SIMULATED` (la API no arranca si está en producción). |
 | **Variables de entorno (web)** | `API_URL`, `STOREFRONT_PROXY_KEY` (la misma), `NEXT_PUBLIC_MAP_STYLE_URL` |
@@ -115,6 +115,7 @@ Sin esto **no** se activan compras públicas.
 | `20261219100000_commerce_test_order_numbering` | Datos (numeración de pedidos de prueba) |
 | `20261220090000_commerce_resilience` | Aditiva + completa `event_seq` |
 | `20261220090100_commerce_status_consistency` | CHECK (estado/modalidad, completado/pagado) |
+| `20261221090000_commerce_mp_accounts` | Aditiva: cuentas de Mercado Pago (tokens cifrados), states OAuth, referencias de cobro opcionales en `commerce_payments`; índice único parcial y CHECKs |
 
 Aplicadas solo en las bases locales `flikker_ci_c2` y `flikker_e2e_demo`.
 
@@ -126,7 +127,7 @@ Aplicadas solo en las bases locales `flikker_ci_c2` y `flikker_e2e_demo`.
 2. [ ] Staging: proyecto Supabase de desarrollo, buckets, migraciones, variables (incl. `COMMERCE_TRACKING_SECRET` propio de staging).
 3. [ ] Staging: DNS wildcard y TLS de staging.
 4. [ ] Staging: Resend con dominio de prueba; emails a casillas propias.
-5. [ ] C4: Mercado Pago sandbox (OAuth del comercio, webhook firmado, conciliación, devoluciones).
+5. [ ] C4: Mercado Pago sandbox (OAuth del comercio — C4.1 hecho con simulado —, cobro, webhook firmado, conciliación, devoluciones). Variables `COMMERCE_MP_*` y claves de cifrado por entorno (ver `docs/commerce-c4-mercadopago.md` §6).
 6. [ ] Staging: recorrido piloto completo, desktop y celular, con efectivo y con MP sandbox.
 7. [ ] Monitoreo y alertas; procedimiento de guardia escrito.
 8. [ ] Producción (con tu OK): backup y migraciones, variables, DNS y TLS, workers.

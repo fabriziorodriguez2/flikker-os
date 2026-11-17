@@ -161,6 +161,7 @@ describe('C4.1 — configuración', () => {
     });
     const ok = mpConfigFromEnv({
       ...creds,
+      WEB_BASE_URL: 'https://app.flikker.test',
       COMMERCE_MP_REDIRECT_URI:
         'https://app.flikker.test/dashboard/commerce/pagos/mercadopago/callback',
     });
@@ -172,37 +173,31 @@ describe('C4.1 — configuración', () => {
 
     const env = {
       NODE_ENV: 'production',
-      COMMERCE_STORE_ROOT_DOMAIN: 'tiendas.flikker.test',
+      WEB_BASE_URL: 'https://app.flikker.test',
+      COMMERCE_STORE_DOMAIN: 'flikker.test',
     };
+    const cb = '/dashboard/commerce/pagos/mercadopago/callback';
+    expect(isSafeRedirect(`https://app.flikker.test${cb}`, env)).toBe(true);
+    expect(isSafeRedirect(`http://app.flikker.test${cb}`, env)).toBe(false);
+    expect(isSafeRedirect(`https://app.flikker.test${cb}?b=1`, env)).toBe(
+      false,
+    );
+    // Una tienda (subdominio del dominio de tiendas) nunca recibe el OAuth,
+    // aunque alguien configure su host como si fuera el panel.
+    expect(isSafeRedirect(`https://pepe.flikker.test${cb}`, env)).toBe(false);
     expect(
-      isSafeRedirect('http://app.flikker.test/x/mercadopago/callback', env),
-    ).toBe(false);
-    expect(
-      isSafeRedirect(
-        'https://app.flikker.test/x/mercadopago/callback?b=1',
-        env,
-      ),
-    ).toBe(false);
-    expect(
-      isSafeRedirect(
-        'https://pepe.tiendas.flikker.test/mercadopago/callback',
-        env,
-      ),
+      isSafeRedirect(`https://pepe.flikker.test${cb}`, {
+        ...env,
+        WEB_BASE_URL: 'https://pepe.flikker.test',
+      }),
     ).toBe(false);
     expect(isSafeRedirect('https://app.flikker.test/otra-ruta', env)).toBe(
       false,
     );
+    expect(isSafeRedirect(`https://otro.sitio.test${cb}`, env)).toBe(false);
+    expect(isSafeRedirect(`http://localhost:3000${cb}`, env)).toBe(false);
     expect(
-      isSafeRedirect(
-        'http://localhost:3000/dashboard/commerce/pagos/mercadopago/callback',
-        env,
-      ),
-    ).toBe(false);
-    expect(
-      isSafeRedirect(
-        'http://localhost:3000/dashboard/commerce/pagos/mercadopago/callback',
-        { NODE_ENV: 'development' },
-      ),
+      isSafeRedirect(`http://localhost:3000${cb}`, { NODE_ENV: 'development' }),
     ).toBe(true);
   });
 });
