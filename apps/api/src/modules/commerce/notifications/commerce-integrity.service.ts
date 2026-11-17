@@ -16,6 +16,7 @@ export const PROBLEM_THRESHOLDS = {
 export interface ProblemItem {
   orderId: string;
   businessId: string;
+  storeId: string;
   number: number;
   test: boolean;
   since: string;
@@ -89,16 +90,29 @@ export class CommerceIntegrityService {
   async problems(now = new Date()) {
     const since = (m: number) => new Date(now.getTime() - m * 60_000);
     const order = {
-      select: { id: true, businessId: true, number: true, test: true },
+      select: {
+        id: true,
+        businessId: true,
+        storeId: true,
+        number: true,
+        test: true,
+      },
     } as const;
     const item = (
-      o: { id: string; businessId: string; number: number; test: boolean },
+      o: {
+        id: string;
+        businessId: string;
+        storeId: string;
+        number: number;
+        test: boolean;
+      },
       at: Date,
       detail: string,
       refId?: string,
     ): ProblemItem => ({
       orderId: o.id,
       businessId: o.businessId,
+      storeId: o.storeId,
       number: o.number,
       test: o.test,
       since: at.toISOString(),
