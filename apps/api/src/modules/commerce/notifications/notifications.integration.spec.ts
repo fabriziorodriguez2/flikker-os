@@ -329,6 +329,13 @@ describe('Flikker Commerce — avisos y seguimiento (C3.4, integration)', () => 
     checkout = moduleRef.get(StorefrontCheckoutService);
     outbox = moduleRef.get(OrderOutboxProcessor);
     sender = moduleRef.get(OrderNotificationsSender);
+    // Las suites de integración comparten base y corren en paralelo: cada una
+    // procesa solo los eventos de SUS negocios (el worker real procesa todos).
+    const processOnce = outbox.processOnce.bind(outbox);
+    outbox.processOnce = (w, l, n) =>
+      processOnce(w, l, n ?? new Date(), businesses);
+    const sendOnce = sender.sendOnce.bind(sender);
+    sender.sendOnce = (w, l, n) => sendOnce(w, l, n ?? new Date(), businesses);
     alerts = moduleRef.get(OrderAlertsService);
     ops = moduleRef.get(CommerceOpsService);
   });
@@ -396,12 +403,17 @@ describe('Flikker Commerce — avisos y seguimiento (C3.4, integration)', () => 
     const { order } = await place(ctx, p.id);
     const now = new Date();
     // El worker 1 toma el evento y "se reinicia" sin terminar.
-    const taken = await outbox.claim(worker(1), 100, now);
+    const taken = await outbox.claim(worker(1), 100, now, businesses);
     expect(taken.some((e) => e.orderId === order.id)).toBe(true);
     // Antes de que venza, otro worker no lo toca.
     expect(
       (
-        await outbox.claim(worker(2), 100, new Date(now.getTime() + 30_000))
+        await outbox.claim(
+          worker(2),
+          100,
+          new Date(now.getTime() + 30_000),
+          businesses,
+        )
       ).some((e) => e.orderId === order.id),
     ).toBe(false);
     // Vencido el arrendamiento, el worker 2 lo procesa.
@@ -665,8 +677,8 @@ describe('Flikker Commerce — avisos y seguimiento (C3.4, integration)', () => 
     // Enumeración: el número, un token parecido o el de otra tienda no sirven.
     for (const bad of [
       String(order.number),
-      order.trackingToken.slice(0, -1) +
-        (order.trackingToken.endsWith('A') ? 'B' : 'A'),
+      order.trackingToken!.slice(0, -1) +
+        (order.trackingToken!.endsWith('A') ? 'B' : 'A'),
       'x'.repeat(43),
     ]) {
       await http().get(`${PUB}/${ctx.subdomain}/orders/${bad}`).expect(404);
@@ -693,7 +705,7 @@ describe('Flikker Commerce — avisos y seguimiento (C3.4, integration)', () => 
       .post(`${O}/${order.id}/tracking-link`)
       .set(ctx.h)
       .expect(200);
-    await http().get(url(order.trackingToken)).expect(404);
+    await http().get(url(order.trackingToken!)).expect(404);
     await http().get(url(rotated.body.token)).expect(200);
     expect(rotated.body.token).toBe(trackingToken(order.id, 2));
     await prisma.commerceOrder.update({
