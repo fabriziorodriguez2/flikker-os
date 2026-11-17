@@ -4781,6 +4781,8 @@ enum CommerceOrderStatus {
   PREPARING
   /// Solo retiro.
   READY_FOR_PICKUP
+  /// Solo delivery (C3.5): preparado, esperando salir.
+  READY_FOR_DELIVERY
   /// Solo delivery.
   OUT_FOR_DELIVERY
   /// Retiro: el comprador se lo llevó.
@@ -5054,6 +5056,8 @@ model CommerceOrderOutbox {
   lockedBy      String?              @map("locked_by")
   /// Veces que alguien lo devolvió a la cola a mano después de DEAD.
   requeuedCount Int                  @default(0) @map("requeued_count")
+  /// C3.5 — Orden global de inserción: define el orden de los avisos de un pedido.
+  seq           Int                  @unique @default(autoincrement())
   createdAt     DateTime             @default(now()) @map("created_at")
 
   order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -5103,6 +5107,10 @@ model CommercePayment {
   currency          String
   rawStatus         String?                 @map("raw_status")
   confirmedById     String?                 @map("confirmed_by_id")
+  /// C3.5 — Conciliación: última consulta al proveedor y próxima.
+  lastCheckedAt     DateTime?               @map("last_checked_at")
+  nextCheckAt       DateTime?               @map("next_check_at")
+  checkAttempts     Int                     @default(0) @map("check_attempts")
   createdAt         DateTime                @default(now()) @map("created_at")
   updatedAt         DateTime                @updatedAt @map("updated_at")
 
@@ -5111,6 +5119,7 @@ model CommercePayment {
   @@unique([provider, providerPaymentId])
   @@index([orderId])
   @@index([businessId])
+  @@index([status, nextCheckAt])
   @@map("commerce_payments")
 }
 
@@ -5195,6 +5204,9 @@ model CommerceNotification {
   /// ORDER_CONFIRMATION, ORDER_ACCEPTED, … (ver commerce-mail-templates.ts).
   template          String
   dedupeKey         String                      @unique @map("dedupe_key")
+  /// C3.5 — `seq` del evento del outbox que lo produjo: los avisos de un pedido
+  /// se envían en ese orden (uno no sale mientras haya uno anterior pendiente).
+  eventSeq          Int?                        @map("event_seq")
   /// SHA-256 del destinatario: nunca el email en claro fuera del pedido.
   recipientHash     String?                     @map("recipient_hash")
   status            CommerceNotificationStatus  @default(PENDING)
@@ -5216,7 +5228,7 @@ model CommerceNotification {
 
   @@index([status, nextAttemptAt])
   @@index([businessId, createdAt])
-  @@index([orderId])
+  @@index([orderId, eventSeq])
   @@map("commerce_notifications")
 }
 
@@ -5249,4 +5261,24 @@ model CommerceStoreAlert {
   @@index([businessId, seq])
   @@index([businessId, handledAt, readAt])
   @@map("commerce_store_alerts")
+}
+
+/// C3.5 — Registro de avisos del proveedor de pagos (webhooks). Cada aviso se
+/// guarda ANTES de procesarse; `provider_event_id` único: un aviso repetido no
+/// hace nada. Nunca se confía en su contenido: se consulta al proveedor.
+model CommercePaymentEvent {
+  id                String                  @id @default(uuid())
+  provider          CommercePaymentProvider
+  providerEventId   String                  @map("provider_event_id")
+  providerPaymentId String?                 @map("provider_payment_id")
+  /// SHA-256 del cuerpo recibido (sin guardar el cuerpo).
+  payloadHash       String                  @map("payload_hash")
+  receivedAt        DateTime                @default(now()) @map("received_at")
+  processedAt       DateTime?               @map("processed_at")
+  /// Resultado: PAID, DUPLICATE, PAID_AFTER_CLOSE, UNKNOWN, PROVIDER_UNAVAILABLE…
+  result            String?
+
+  @@unique([provider, providerEventId])
+  @@index([providerPaymentId])
+  @@map("commerce_payment_events")
 }
