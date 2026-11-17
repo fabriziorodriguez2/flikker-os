@@ -316,8 +316,10 @@ export class CommerceIntegrityService {
    * la clave nueva. Los enlaces viejos dejan de funcionar (los compradores con
    * email reciben el nuevo en el próximo aviso; el resto, por recuperación
    * asistida). Idempotente y por lotes. Devuelve cuántos pedidos por negocio.
+   * `businessIds` limita el alcance (tests que comparten base; como el claim
+   * del outbox): en operación se recalcula todo.
    */
-  async rehashTrackingTokens(batch = 500) {
+  async rehashTrackingTokens(batch = 500, businessIds?: string[]) {
     if (!trackingAvailable()) throw new Error('TRACKING_UNAVAILABLE');
     const perBusiness = new Map<string, number>();
     let cursor: string | undefined;
@@ -325,6 +327,7 @@ export class CommerceIntegrityService {
       const rows = await this.prisma.commerceOrder.findMany({
         where: {
           trackingTokenHash: { not: null },
+          ...(businessIds ? { businessId: { in: businessIds } } : {}),
           ...(cursor ? { id: { gt: cursor } } : {}),
         },
         select: {

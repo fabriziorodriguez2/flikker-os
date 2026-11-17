@@ -329,6 +329,10 @@ describe('Flikker Commerce — resiliencia (C3.5, integration)', () => {
     payments = moduleRef.get(OrderPaymentsService);
     reconciler = moduleRef.get(PaymentReconcilerService);
     integrity = moduleRef.get(CommerceIntegrityService);
+    // Rotar la clave de seguimiento re-hashea pedidos: solo los de ESTA suite
+    // (las demás comparten la base, corren en paralelo y usan otra clave).
+    const rehash = integrity.rehashTrackingTokens.bind(integrity);
+    integrity.rehashTrackingTokens = (b) => rehash(b ?? 500, businesses);
   });
 
   afterEach(() => {
