@@ -106,7 +106,7 @@ export default function PlatformCommercePage() {
       <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-[#0D1B2A]">Commerce · Pedidos con problemas</h1>
-          <p className="mt-1 max-w-[70ch] text-sm text-[#64748B]">
+          <p className="mt-1 max-w-[70ch] text-sm text-[#475569]">
             Lo que el motor no pudo resolver solo. Cada reparación pasa por las reglas del motor, queda auditada y se puede repetir sin efectos dobles.
           </p>
         </div>
