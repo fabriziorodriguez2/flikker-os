@@ -143,7 +143,7 @@ export default function StepPayments({ view, reload, registerFlush, onSaveState 
         </h3>
         <ul className="list-disc space-y-1 pl-5 text-sm text-[color:var(--panel-text-secondary)]">
           <li>Un pedido en efectivo no queda pagado al crearse: lo marca como cobrado una persona autorizada de tu equipo.</li>
-          <li>Mercado Pago se conecta en la etapa de pagos, con una compra de prueba antes de publicar.</li>
+          <li>Mercado Pago se vincula en Commerce → Pagos; el cobro online se habilita recién después de una compra de prueba.</li>
         </ul>
       </Card>
     </div>

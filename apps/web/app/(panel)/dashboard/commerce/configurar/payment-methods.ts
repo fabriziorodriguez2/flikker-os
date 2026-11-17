@@ -14,11 +14,11 @@ export interface PaymentMethodsConfig {
 export const METHODS_BY_MODE: Record<keyof PaymentMethodsConfig, { code: PaymentMethodCode; title: string; text: string; pending?: boolean }[]> = {
   pickup: [
     { code: "CASH_ON_PICKUP", title: "Efectivo al retirar", text: "El cliente paga en el local cuando retira." },
-    { code: "MERCADO_PAGO", title: "Mercado Pago", text: "Se conecta en la próxima etapa. Hasta entonces, tus clientes lo ven como “próximamente”.", pending: true },
+    { code: "MERCADO_PAGO", title: "Mercado Pago", text: "Se vincula en Commerce → Pagos. Hasta que se habiliten los cobros online, tus clientes lo ven como “próximamente”.", pending: true },
   ],
   delivery: [
     { code: "CASH_ON_DELIVERY", title: "Efectivo al recibir", text: "El cliente paga cuando le llega el pedido." },
-    { code: "MERCADO_PAGO", title: "Mercado Pago", text: "Se conecta en la próxima etapa. Hasta entonces, tus clientes lo ven como “próximamente”.", pending: true },
+    { code: "MERCADO_PAGO", title: "Mercado Pago", text: "Se vincula en Commerce → Pagos. Hasta que se habiliten los cobros online, tus clientes lo ven como “próximamente”.", pending: true },
   ],
 };
 
