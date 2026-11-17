@@ -716,6 +716,7 @@ model Business {
   deliveryAttempts              MessageDeliveryAttempt[]
   intelligencePlans             IntelligencePlan[]
   commerceStore                 CommerceStore?
+  commerceMpConnections         CommerceMpConnection[]
   commerceZones                 CommerceDeliveryZone[]
   commerceMedia                 CommerceMedia[]
   commerceCategories            CommerceCategory[]
@@ -5097,26 +5098,38 @@ model CommerceStockReservation {
 /// Intento de pago. Puede haber más de uno por pedido. El efectivo confirmado
 /// queda como OFFLINE, con quién lo confirmó.
 model CommercePayment {
-  id                String                  @id @default(uuid())
-  businessId        String                  @map("business_id")
-  orderId           String                  @map("order_id")
-  provider          CommercePaymentProvider
-  providerPaymentId String?                 @map("provider_payment_id")
-  status            CommercePaymentStatus
-  amount            Decimal                 @db.Decimal(12, 2)
-  currency          String
-  rawStatus         String?                 @map("raw_status")
-  confirmedById     String?                 @map("confirmed_by_id")
+  id                 String                  @id @default(uuid())
+  businessId         String                  @map("business_id")
+  orderId            String                  @map("order_id")
+  provider           CommercePaymentProvider
+  providerPaymentId  String?                 @map("provider_payment_id")
+  status             CommercePaymentStatus
+  amount             Decimal                 @db.Decimal(12, 2)
+  currency           String
+  rawStatus          String?                 @map("raw_status")
+  confirmedById      String?                 @map("confirmed_by_id")
   /// C3.5 — Conciliación: última consulta al proveedor y próxima.
-  lastCheckedAt     DateTime?               @map("last_checked_at")
-  nextCheckAt       DateTime?               @map("next_check_at")
-  checkAttempts     Int                     @default(0) @map("check_attempts")
-  createdAt         DateTime                @default(now()) @map("created_at")
-  updatedAt         DateTime                @updatedAt @map("updated_at")
+  lastCheckedAt      DateTime?               @map("last_checked_at")
+  nextCheckAt        DateTime?               @map("next_check_at")
+  checkAttempts      Int                     @default(0) @map("check_attempts")
+  /// C4.0 — Referencias del cobro online (Mercado Pago), preparadas para C4.2.
+  /// Cuenta del comercio que cobra (nunca Flikker) y entorno de esa cuenta.
+  connectionId       String?                 @map("connection_id")
+  environment        CommerceMpEnvironment?
+  /// Recurso de checkout del proveedor: id de la Order (Orders API) o de la
+  /// preferencia (Preferences API). Único por proveedor.
+  providerCheckoutId String?                 @map("provider_checkout_id")
+  /// external_reference enviado al proveedor (= id del pedido Flikker).
+  externalReference  String?                 @map("external_reference")
+  /// Clave de idempotencia usada al crear el checkout (X-Idempotency-Key).
+  idempotencyKey     String?                 @unique @map("idempotency_key")
+  createdAt          DateTime                @default(now()) @map("created_at")
+  updatedAt          DateTime                @updatedAt @map("updated_at")
 
   order CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerPaymentId])
+  @@unique([provider, providerCheckoutId])
   @@index([orderId])
   @@index([businessId])
   @@index([status, nextCheckAt])
@@ -5281,4 +5294,93 @@ model CommercePaymentEvent {
   @@unique([provider, providerEventId])
   @@index([providerPaymentId])
   @@map("commerce_payment_events")
+}
+
+// ---------------------------------------------------------------------------
+// C4.1 — Cuentas de Mercado Pago de cada comercio (OAuth). Flikker no recibe
+// ni custodia fondos: cobra la cuenta del comercio. docs/commerce-c4-mercadopago.md
+// ---------------------------------------------------------------------------
+
+enum CommerceMpEnvironment {
+  TEST
+  PRODUCTION
+}
+
+/// "No conectado" y "Conectando" no se guardan acá: son la ausencia de fila y
+/// un `state` OAuth vigente sin consumir.
+enum CommerceMpConnectionStatus {
+  CONNECTED
+  /// El access token venció y no se pudo renovar todavía (se reintenta).
+  EXPIRED
+  /// La autorización ya no sirve (revocada, refresh rechazado): reconectar.
+  REAUTH_REQUIRED
+  DISCONNECTED
+}
+
+/// Una cuenta vinculada por negocio y entorno. Tokens SOLO cifrados
+/// (AES-256-GCM, AAD = id de la fila + campo + entorno). Índice parcial en la
+/// migración: una cuenta de MP (por entorno) no puede estar activa en dos
+/// negocios a la vez.
+model CommerceMpConnection {
+  id                   String                     @id @default(uuid())
+  businessId           String                     @map("business_id")
+  environment          CommerceMpEnvironment
+  status               CommerceMpConnectionStatus
+  /// user_id del vendedor en Mercado Pago (no es secreto).
+  mpUserId             String?                    @map("mp_user_id")
+  /// Datos para mostrar la cuenta sin exponer secretos.
+  nickname             String?
+  siteId               String?                    @map("site_id")
+  emailMasked          String?                    @map("email_masked")
+  liveMode             Boolean                    @default(false) @map("live_mode")
+  scopes               String[]                   @default([])
+  publicKey            String?                    @map("public_key")
+  accessTokenEnc       String?                    @map("access_token_enc")
+  refreshTokenEnc      String?                    @map("refresh_token_enc")
+  /// Id de la clave de cifrado usada (rotación).
+  encKeyId             String?                    @map("enc_key_id")
+  accessTokenExpiresAt DateTime?                  @map("access_token_expires_at")
+  lastRefreshedAt      DateTime?                  @map("last_refreshed_at")
+  /// Lease de renovación entre instancias (el refresh token rota en cada uso).
+  refreshLeaseUntil    DateTime?                  @map("refresh_lease_until")
+  refreshFailures      Int                        @default(0) @map("refresh_failures")
+  /// Sube con cada cambio de credenciales (escritura condicional).
+  credentialVersion    Int                        @default(0) @map("credential_version")
+  /// Capacidades verificadas del proveedor (p. ej. {"ordersApi": null}).
+  capabilities         Json?
+  lastErrorCode        String?                    @map("last_error_code")
+  lastErrorAt          DateTime?                  @map("last_error_at")
+  connectedAt          DateTime?                  @map("connected_at")
+  connectedById        String?                    @map("connected_by_id")
+  disconnectedAt       DateTime?                  @map("disconnected_at")
+  disconnectedById     String?                    @map("disconnected_by_id")
+  createdAt            DateTime                   @default(now()) @map("created_at")
+  updatedAt            DateTime                   @updatedAt @map("updated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, environment])
+  @@index([status, accessTokenExpiresAt])
+  @@map("commerce_mp_connections")
+}
+
+/// `state` de un intento de vinculación: un solo uso, 10 minutos, atado al
+/// usuario, al negocio y al entorno. Se guarda el HASH del state; el
+/// code_verifier (PKCE) va cifrado y nunca sale del backend.
+model CommerceMpOAuthState {
+  id              String                @id @default(uuid())
+  stateHash       String                @unique @map("state_hash")
+  businessId      String                @map("business_id")
+  userId          String                @map("user_id")
+  environment     CommerceMpEnvironment
+  codeVerifierEnc String                @map("code_verifier_enc")
+  expiresAt       DateTime              @map("expires_at")
+  consumedAt      DateTime?             @map("consumed_at")
+  /// Resultado del intento: CONNECTED, DENIED, ACCOUNT_LINKED_ELSEWHERE…
+  result          String?
+  createdAt       DateTime              @default(now()) @map("created_at")
+
+  @@index([businessId, createdAt])
+  @@index([expiresAt])
+  @@map("commerce_mp_oauth_states")
 }
