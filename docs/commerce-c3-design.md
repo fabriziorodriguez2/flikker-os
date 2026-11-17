@@ -880,3 +880,171 @@ Cada fase termina con commits locales chicos, la suite completa, typecheck, lint
 | D6 | El comprador cancela solo antes de la aceptación, si el estado del pago lo permite; después, **solicita** cancelación o devolución. Derecho de arrepentimiento con botón visible (reforma vigente desde el 1/1/2027, a confirmar con legal). Ninguna regla elimina derechos del consumidor | `CommerceOrderRequest` (§4.1), §4.3, §4.6 |
 
 **Para revisión legal antes de publicar tiendas que vendan:** cómo aplicar las excepciones del derecho de arrepentimiento a cada rubro (la norma ya está confirmada: §4.6), plazos de conservación por clase de dato (§9), textos de consentimiento del checkout (versión `commerce-checkout-2026-11-v1`) y las obligaciones de las resoluciones Mercosur 17/26 y 31/26 citadas por el MEF (datos mínimos del proveedor, resumen previo, reclamos en línea).
+
+---
+
+## 15. C3.5 — Integración, resiliencia y preparación para Mercado Pago (implementado)
+
+Todo lo de esta sección está implementado y probado **localmente** (Postgres en Docker, proveedor de pagos y mailer simulados). Nada se publicó ni se migró en producción. Estado de lanzamiento: [commerce-launch-readiness.md](commerce-launch-readiness.md).
+
+### 15.1 Seguimiento después de despublicar
+
+| Situación | Seguimiento | Solicitudes y cancelación |
+|---|---|---|
+| Tienda despublicada (`CONFIGURED_UNPUBLISHED`), pausada o con Commerce apagado (`DISABLED`) | Funciona igual, en una página neutra **sin el marco de la tienda** (que ya no es pública) ni enlaces a ella | Siguen funcionando: el comercio sigue teniendo obligaciones con pedidos ya hechos |
+| Negocio suspendido o inactivo | **Solo lectura**: se ve el pedido y el contacto del comercio (`readOnly: true`, sin acciones) | 409 `STORE_UNAVAILABLE`, con el mensaje de contactar al comercio por sus datos |
+| Negocio eliminado | Sus pedidos se borran en cascada: 404 | — |
+
+La tienda despublicada no recibe pedidos nuevos (404 en `place`). El token, inválido o de otra tienda, sigue respondiendo igual que uno inexistente.
+
+### 15.2 `COMMERCE_TRACKING_SECRET`: configuración, rotación y recuperación
+
+- **Configuración:** variable de entorno de la API, **32 caracteres o más**, aleatoria (p. ej. `openssl rand -base64 48`). Se guarda en el gestor de secretos del entorno (Railway), nunca en el repo.
+- **Falla segura:** si falta (o es corta) en `NODE_ENV=production`, **la API arranca igual**. El worker deja una advertencia en el log. Los pedidos se crean **sin** enlace (`trackingToken: null`, sin hash), los avisos al comprador se omiten (`SKIPPED TRACKING_UNAVAILABLE`), el seguimiento responde **503 `TRACKING_UNAVAILABLE`** y el resto de Flikker y el panel siguen funcionando. Fuera de producción se usa una clave derivada de desarrollo.
+- **Habilitar seguimiento real** exige configurar la clave; es un ítem de la checklist de lanzamiento.
+- **Rotación** (si se filtró o por política):
+  1. cambiar la variable y reiniciar la API: los enlaces viejos dejan de valer (404);
+  2. un admin de plataforma ejecuta `POST /platform/commerce/tracking/rehash`: recalcula el hash de los pedidos vigentes con la clave nueva, por lotes, auditado por negocio (`COMMERCE_TRACKING_LINKS_REHASHED`);
+  3. los compradores con email recuperan el enlace con "Recuperar mi enlace" en la página de seguimiento (número de pedido + teléfono o email; el enlace nuevo va solo al email del pedido). El resto lo pide al comercio, que lo reenvía desde el panel (*Enlace nuevo*) **después de verificar** que quien pide es el comprador.
+- **Recuperación de la clave perdida:** equivale a una rotación. No hay forma de reconstruir los enlaces viejos (solo se guarda el hash), y está bien que así sea.
+
+### 15.3 Compradores sin email
+
+- La confirmación muestra **"Tu comprobante"**: el enlace privado completo, *Copiar enlace*, *Descargar comprobante* (texto con número, fecha, total, pago, modalidad, enlace, teléfono del comercio y cómo recuperarlo) e *Imprimir*. Si el seguimiento está apagado, lo dice y no muestra enlaces rotos.
+- **Recuperación solo por teléfono: asistida, sin verificación simulada.** Flikker no envía SMS ni WhatsApp todavía, así que el comprador le escribe al comercio con su número de pedido. El comercio verifica (nombre, qué pidió, teléfono) y genera un enlace nuevo desde el panel; el anterior deja de valer.
+- **Integración futura:** OTP por SMS/WhatsApp al **teléfono del pedido** (nunca a uno que escriba quien pide), con los mismos límites que el reclamo de Mi Flikker (§8): 5 intentos, vencimiento en 10 min y límite por IP y por pedido. Va a usar el proveedor de mensajería de Intelligence (`MessagingService`) cuando tenga envío real autorizado.
+
+### 15.4 Orden de los avisos
+
+- Cada evento del outbox tiene una **secuencia global creciente** (`seq`). Cada aviso hereda la de su evento (`event_seq`; los existentes se completaron en la migración).
+- **Orden por pedido:** el sender no toma un aviso si hay otro **anterior del mismo pedido** todavía `PENDING`/`FAILED`/`SENDING`. Pedidos distintos no se bloquean entre sí.
+- **Obsoletos:** un aviso de avance (`ORDER_ACCEPTED`, `ORDER_READY`, `ORDER_OUT_FOR_DELIVERY`) cuyo pedido ya se cerró (cancelado, rechazado, vencido) se marca `SKIPPED SUPERSEDED`: el comprador nunca recibe "aceptado" después de "cancelado". Los de cierre y los recibos de solicitudes siempre salen.
+- **Idempotencia:** la clave de envío es el id del aviso (`idempotencyKey`), un aviso por (evento, plantilla) y el invariante `DUPLICATE_SENT_NOTIFICATION` lo verifica.
+- **Riesgo residual (aceptado):**
+  - un aviso `DEAD` deja de bloquear a los siguientes (para no trabar el pedido para siempre), así que, si un admin lo reintenta, puede llegar después de uno posterior;
+  - si el proveedor de email acepta un envío y la API cae antes de marcarlo `SENT`, al vencer el arrendamiento se reintenta con la misma clave de idempotencia; si el proveedor no deduplica por esa clave, el comprador podría recibirlo dos veces;
+  - el orden de **entrega** en la casilla del comprador depende del proveedor.
+
+### 15.5 Estados de delivery
+
+`ACCEPTED → PREPARING → READY_FOR_DELIVERY ("Listo para salir") → OUT_FOR_DELIVERY ("En camino") → DELIVERED`. `DISPATCH` se permite desde `ACCEPTED`, `PREPARING` o `READY_FOR_DELIVERY` (un local sin cocina no está obligado a pasar por todos). "Listo para salir" no le manda email al comprador; "En camino" sí. Sin GPS ni flota.
+
+La base garantiza coherencia aunque el código fallara (migración `20261220090100_commerce_status_consistency`):
+
+- `READY_FOR_PICKUP` y `PICKED_UP` solo valen para retiro, y `READY_FOR_DELIVERY`, `OUT_FOR_DELIVERY` y `DELIVERED` solo para delivery;
+- `COMPLETED` exige pago `PAID`, `REFUND_PENDING` o `REFUNDED`.
+
+### 15.6 Conciliación de pagos (simulada, lista para C4)
+
+- **El proveedor es la fuente de verdad, nunca el aviso.** `handleNotice` guarda el aviso en `commerce_payment_events` (único por `provider + providerEventId`, con hash del cuerpo y sin el cuerpo). Después **consulta** `getPayment` y aplica el resultado con `OrderPaymentsService.applyProviderResult`, el mismo camino que ya trataba montos distintos, pagos tardíos y duplicados.
+- **Conciliación periódica** (cada 30 s en el worker): pagos `PENDING`/`PROCESSING` de más de 2 min con consulta vencida, y avisos sin procesar de más de 1 min. Espera creciente: 1, 2, 4… hasta 60 min. A los 12 intentos el pedido queda `PAYMENT_STUCK` para revisión.
+- **Casos cubiertos por tests:**
+
+  | Caso | Resultado |
+  |---|---|
+  | Aviso duplicado | `DUPLICATE_NOTICE`, nada cambia |
+  | Pago aprobado tarde | Se aplica una vez |
+  | Pagado después de vencer | `PAID_AFTER_CLOSE` y `REFUND_PENDING`; **el pedido no se reabre** y el stock no vuelve a tomarse |
+  | Proveedor caído al recibir el aviso | Queda pendiente; lo retoma una instancia nueva tras un reinicio |
+  | Rechazado | El pedido vence normalmente |
+  | Respuesta ambigua o de otro pedido (`externalReference` distinto) | No avanza, `PAYMENT_UNKNOWN` una sola vez |
+  | Devolución | Queda pendiente y después registrada a mano |
+
+- **Ningún aviso reactiva un pedido cancelado o vencido:** lo garantiza el motor (transiciones condicionales) y lo verifica el invariante `PAID_ON_CLOSED_ORDER`.
+
+### 15.7 Integridad y "Pedidos con problemas" (Flikker admin)
+
+- **`/platform/commerce`** (solo admins de plataforma) muestra salud del motor (outbox pendiente y atraso, eventos agotados, avisos 24 h), invariantes y grupos de problemas:
+  - pagos demorados;
+  - cobrados sin respuesta;
+  - pagos a revisar;
+  - outbox `DEAD`;
+  - avisos `DEAD`;
+  - devoluciones pendientes;
+  - reservas o estados inconsistentes;
+  - solicitudes sin responder hace más de 24 h.
+
+  Solo muestra ids, números y motivos, sin datos del comprador.
+- **Reparaciones:** son explícitas (con confirmación), auditadas e idempotentes, y **siempre pasan por el motor**:
+
+  | Reparación | Qué hace |
+  |---|---|
+  | Reintentar aviso | `DEAD → PENDING`; respeta orden y obsoletos |
+  | Reprocesar evento | Requeue del outbox; efectos idempotentes |
+  | Consultar al proveedor | Lo decide el proveedor |
+  | Barrer la tienda | Vencimientos y reservas huérfanas |
+
+  Lo que decide el comercio (aceptar, devolver, responder) **no** tiene botón de admin.
+- **Invariantes** (`GET /platform/commerce/integrity`):
+  - `COMPLETED_WITHOUT_PAYMENT`;
+  - `ACTIVE_RESERVATION_ON_CLOSED_ORDER`;
+  - `ACTIVE_RESERVATION_AFTER_ACCEPTANCE`;
+  - `RESERVATION_ON_TEST_ORDER`;
+  - `PAID_ON_CLOSED_ORDER`;
+  - `PENDING_WITHOUT_EXPIRY`;
+  - `FULFILLMENT_STATUS_MISMATCH`;
+  - `DUPLICATE_SENT_NOTIFICATION`.
+
+  Cada suite de integración de C3.5 termina verificando que no hay ninguna.
+- **Poda horaria:**
+  - outbox despachado de más de 30 días;
+  - claves de idempotencia de más de 7 días;
+  - alertas gestionadas de más de 90 días;
+  - avisos de pago procesados de más de 180 días.
+
+  El historial de pedidos (`commerce_order_events`) no se poda.
+- **Procedimientos de recuperación:**
+  1. Si la API o los workers se reiniciaron, no hay que hacer nada. Los arrendamientos vencen (60 s) y otro worker retoma; la conciliación retoma desde la base.
+  2. Si hay eventos `DEAD`, ver el error en la vista, corregir la causa y reprocesar.
+  3. Si hay avisos `DEAD` por un proveedor de email caído, reintentar cuando vuelva.
+  4. Si hay invariantes rotas, no corregir a mano en SQL. Identificar el pedido, barrer la tienda y, si sigue, escalar como bug.
+
+### 15.8 Fidelización: contrato para el consumidor
+
+Lo consume Flikker Pass, que todavía no acredita nada. Probado con un consumidor simulado.
+
+- **`order_completed`** lleva:
+  - `loyalty.eligible`, solo para pedidos reales, completados y pagados, con `customerId` o `flikkerAccountId` verificado;
+  - `claimKey = commerce_order_reward:<orderId>` y `reversalKey`;
+  - `localDay`, el día local de la tienda en que se completó.
+- **Una vez:** el consumidor reclama `DomainEvent(eventType, entityId)` antes de acreditar. Procesar el evento dos veces no acredita dos veces.
+- **Reversión:** `refund_required` o `refund_completed` llevan el mismo bloque. Se revierte una vez, y solo si se había acreditado.
+- **Tienda versus local:** si ese `localDay` el cliente ya tiene una `Visit` presencial en el negocio, el pedido no suma de nuevo. Regla propuesta, a confirmar en la integración.
+- **Vincular invitados:** sin cookies entre dominios. La tienda vive en `*.flikker.app` y Mi Flikker en otro origen, así que el vínculo se hace con el reclamo por código al celular del pedido (§8, D4), iniciado desde la página de seguimiento. Nunca leyendo una sesión de otro dominio ni pasando tokens por URL.
+
+### 15.9 Rendimiento (medición local)
+
+Medido en el test "rendimiento local" (Postgres en Docker, misma máquina; orientativo, no un benchmark):
+
+| Medición | Resultado |
+|---|---|
+| Colocar un pedido (cotización + transacción), secuencial | p50 29 ms · p95 36 ms |
+| 20 pedidos a la vez, misma tienda | 472 ms en total (se serializan en la fila de la tienda: ~40 pedidos/s por tienda) · pico de 10 conexiones |
+| Carrito de 30 líneas | 88 ms |
+| Lista del panel (`GET /commerce/orders`, incluye barrido de vencimientos) | p50 17 ms · p95 26 ms |
+| Outbox | ~10 ms por evento (51 eventos en 0,5 s, incluye avisos) |
+
+Las consultas calientes tienen un índice que las sirve:
+
+- lista del panel;
+- claims de outbox y de avisos;
+- conciliación;
+- barrido de vencimientos.
+
+El plan se verificó con seqscan apagado. Con pocas filas Postgres elige seqscan aunque exista el índice.
+
+Mejoras posteriores (no bloqueantes):
+
+- un índice `(store_id, status, placed_at)` para tiendas con miles de pedidos;
+- las fotos ya se sirven redimensionadas desde Storage (C2);
+- el SSE consulta cada 2 s por conexión abierta; con muchos paneles abiertos conviene LISTEN/NOTIFY o Redis.
+
+### 15.10 Seguridad (probado)
+
+- Otro comercio no ve el pedido (404) ni puede pedir sobre él con un token de otra tienda (404).
+- Las rutas públicas no exponen acciones del comercio (404).
+- El token y los datos del comprador no aparecen en ningún log durante colocación, seguimiento, envío y conciliación.
+- El proveedor simulado no se puede construir en producción.
+- El mailer es simulado salvo configuración explícita; tampoco hay emails reales en producción por defecto.
+- Los endpoints de demostración siguen detrás de `PublicCartEnabledGuard` y de la vista previa autenticada.
+- La consistencia de estados la garantizan los CHECK de la base y los invariantes.
