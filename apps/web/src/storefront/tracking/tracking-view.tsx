@@ -18,7 +18,8 @@ type Load =
   | { kind: "loading" }
   | { kind: "ready"; view: TrackingView }
   | { kind: "missing" }
-  | { kind: "expired" };
+  | { kind: "expired" }
+  | { kind: "unavailable" };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -119,11 +120,14 @@ export default function TrackingViewClient({
   links,
   timeZone,
   storeName,
+  standalone = false,
 }: {
   token: string;
   links: StorefrontLinks;
   timeZone?: string;
-  storeName: string;
+  storeName?: string;
+  /** C3.5 — Tienda no publicada: sin enlaces a la tienda. */
+  standalone?: boolean;
 }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [offline, setOffline] = useState(false);
@@ -142,6 +146,8 @@ export default function TrackingViewClient({
       const res = await fetch(endpoint, { cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" });
       if (res.status === 404) return setLoad({ kind: "missing" });
       if (res.status === 410) return setLoad({ kind: "expired" });
+      // C3.5 — Seguimiento apagado del lado del servidor (falta configuración): no es un error del comprador.
+      if (res.status === 503) return setLoad({ kind: "unavailable" });
       if (!res.ok) throw new Error(String(res.status));
       const view = (await res.json()) as TrackingView;
       errors.current = 0;
@@ -207,18 +213,25 @@ export default function TrackingViewClient({
   if (load.kind === "loading") {
     return <div className="mx-auto h-[60vh] max-w-[760px] animate-pulse px-4 py-10" aria-busy="true" aria-label="Cargando tu pedido" />;
   }
-  if (load.kind === "missing" || load.kind === "expired") {
+  if (load.kind === "missing" || load.kind === "expired" || load.kind === "unavailable") {
+    const text = {
+      expired: ["Este enlace venció", "Por seguridad, los enlaces de seguimiento vencen. Pedile uno nuevo al comercio con tu número de pedido."],
+      missing: ["No encontramos ese pedido", "Revisá que el enlace esté completo. Si el problema sigue, escribile al comercio con tu número de pedido."],
+      unavailable: [
+        "El seguimiento no está disponible",
+        "Tu pedido sigue su curso: esto no lo afecta. Probá de nuevo más tarde o escribile al comercio con tu número de pedido.",
+      ],
+    }[load.kind];
     return (
       <div className="mx-auto max-w-[560px] px-4 py-16 text-center">
-        <h1 className="sf-display text-[26px] font-semibold">{load.kind === "expired" ? "Este enlace venció" : "No encontramos ese pedido"}</h1>
-        <p className="mt-2 text-[15px] text-[#5e574f]">
-          {load.kind === "expired"
-            ? "Por seguridad, los enlaces de seguimiento vencen. Pedile uno nuevo al comercio."
-            : "Revisá que el enlace esté completo. Si el problema sigue, escribile al comercio."}
-        </p>
-        <Link href={links.home} className={`${secondary} mt-6`}>
-          Ir a {storeName}
-        </Link>
+        <h1 className="sf-display text-[26px] font-semibold">{text[0]}</h1>
+        <p className="mt-2 text-[15px] text-[#5e574f]">{text[1]}</p>
+        <p className="mt-2 text-[13px] text-[#6b645c]">El comercio verifica que el pedido sea tuyo antes de reenviarte el enlace.</p>
+        {standalone || !storeName ? null : (
+          <Link href={links.home} className={`${secondary} mt-6`}>
+            Ir a {storeName}
+          </Link>
+        )}
       </div>
     );
   }
@@ -253,6 +266,16 @@ export default function TrackingViewClient({
           <p className="mt-3 text-[12.5px] text-[#6b645c]">Esta página se actualiza sola.</p>
         )}
       </header>
+
+      {view.readOnly ? (
+        <div role="status" className="flex gap-2 rounded-[14px] bg-[#fff7e6] px-4 py-3 text-[14px] text-[#7a4b00]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            {view.store.name} no está operando en Flikker en este momento. Podés ver tu pedido, pero las solicitudes se hacen
+            directamente con el comercio{view.store.phone ? ` (${view.store.phone})` : ""}.
+          </span>
+        </div>
+      ) : null}
 
       {notice ? (
         <div role={notice.tone === "error" ? "alert" : "status"} className={`flex gap-2 rounded-[14px] px-4 py-3 text-[14px] ${notice.tone === "error" ? "bg-[#fdf0ec] text-[#9a3412]" : "bg-[#eaf6ef] text-[#1d5b3a]"}`}>

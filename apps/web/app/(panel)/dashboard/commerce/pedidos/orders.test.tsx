@@ -219,3 +219,9 @@ describe("Commerce → Pedidos", () => {
     expect(isItemActive("/dashboard/commerce/productos", "/dashboard/commerce", hrefs)).toBe(true);
   });
 });
+
+describe("C3.5 — delivery: listo para salir", () => {
+  it("tiene el mismo tono que los demás estados listos", () => {
+    expect(statusTone("READY_FOR_DELIVERY")).toBe(statusTone("READY_FOR_PICKUP"));
+  });
+});

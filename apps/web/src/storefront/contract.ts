@@ -274,6 +274,8 @@ export interface TrackingView {
   requests: { type: BuyerRequestType; status: string; receiptNumber: string; createdAt: string; storeResponse: string | null }[];
   actions: { cancel: boolean; requestCancellation: boolean; requestReturn: boolean; reportDeliveryIssue: boolean; withdraw: boolean };
   withdrawal: { summary: string | null; deadline: string | null; outOfTerm: boolean; buttonRequired: boolean };
+  /** C3.5 — Negocio suspendido: se ve el pedido y el contacto, sin acciones. */
+  readOnly?: boolean;
 }
 
 export type BuyerRequestType = "CANCELLATION" | "RETURN" | "WITHDRAWAL" | "DELIVERY_ISSUE";
@@ -299,8 +301,8 @@ export interface PlacedOrder {
   placedAt: string;
   estimatedReadyAt: string | null;
   test: boolean;
-  /** C3.4 — Token del enlace privado de seguimiento. */
-  trackingToken: string;
+  /** C3.4 — Token del enlace privado de seguimiento. C3.5: null si el seguimiento está apagado (falta la clave). */
+  trackingToken: string | null;
 }
 
 export interface PlaceOrderResult {

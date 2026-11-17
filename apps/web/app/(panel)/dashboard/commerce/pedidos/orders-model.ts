@@ -10,6 +10,7 @@ export type OrderStatus =
   | "ACCEPTED"
   | "PREPARING"
   | "READY_FOR_PICKUP"
+  | "READY_FOR_DELIVERY"
   | "OUT_FOR_DELIVERY"
   | "PICKED_UP"
   | "DELIVERED"
@@ -25,6 +26,7 @@ export type StaffAction =
   | "REJECT"
   | "START_PREPARING"
   | "MARK_READY"
+  | "MARK_READY_FOR_DELIVERY"
   | "DISPATCH"
   | "MARK_PICKED_UP"
   | "MARK_DELIVERED"
@@ -127,7 +129,7 @@ export interface OrderDetail {
   status: OrderStatus;
   statusLabel: string;
   fulfillment: "PICKUP" | "DELIVERY";
-  deliveryStatus: "NOT_STARTED" | "OUT_FOR_DELIVERY" | "DELIVERED" | "FAILED" | "NOT_APPLICABLE" | null;
+  deliveryStatus: "NOT_STARTED" | "READY" | "OUT_FOR_DELIVERY" | "DELIVERED" | "FAILED" | "NOT_APPLICABLE" | null;
   needsAttention: string | null;
   late: boolean;
   buyer: { name: string; phone: string; email: string | null; masked: boolean; guest: boolean };
@@ -205,6 +207,8 @@ export const ATTENTION_LABELS: Record<string, string> = {
   PAID_UNANSWERED: "Cobrado y sin responder",
   DUPLICATE_PAYMENT: "Pago duplicado",
   UNEXPECTED_PAYMENT: "Pago que no correspondía",
+  PAYMENT_UNKNOWN: "El pago no se pudo confirmar",
+  PAYMENT_STUCK: "El pago sigue sin resolverse",
 };
 
 export const ATTENTION_HELP: Record<string, string> = {
@@ -214,6 +218,10 @@ export const ATTENTION_HELP: Record<string, string> = {
   PAID_UNANSWERED: "Este pedido ya está cobrado y nadie lo respondió. No vence solo: aceptalo o rechazalo (y devolvé el dinero).",
   DUPLICATE_PAYMENT: "Se recibió más de un pago para este pedido. Hay que devolver el que sobra.",
   UNEXPECTED_PAYMENT: "Llegó un pago online para un pedido que no lo esperaba. Revisalo y devolvelo si corresponde.",
+  PAYMENT_UNKNOWN:
+    "El proveedor de pagos no confirma este pago (respuesta ambigua). El pedido no avanza solo: no lo prepares hasta ver el pago acreditado.",
+  PAYMENT_STUCK:
+    "Consultamos varias veces al proveedor y el pago sigue sin resolverse. Revisalo en tu cuenta del proveedor antes de seguir.",
 };
 
 export type Tone = "accent" | "info" | "success" | "warning" | "danger" | "neutral";
@@ -227,6 +235,7 @@ export function statusTone(status: OrderStatus): Tone {
     case "PREPARING":
       return "info";
     case "READY_FOR_PICKUP":
+    case "READY_FOR_DELIVERY":
     case "OUT_FOR_DELIVERY":
     case "PICKED_UP":
     case "DELIVERED":
