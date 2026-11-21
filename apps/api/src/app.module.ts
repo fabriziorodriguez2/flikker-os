@@ -47,6 +47,7 @@ import { StorefrontModule } from './modules/commerce/storefront/storefront.modul
 import { OrdersModule } from './modules/commerce/orders/orders.module';
 import { CommercePaymentsModule } from './modules/commerce/payments/commerce-payments.module';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
+import { JarvisIntegrationModule } from './modules/integrations/jarvis/jarvis-integration.module';
 
 @Module({
   imports: [
@@ -96,6 +97,7 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
     StorefrontModule,
     OrdersModule,
     CommercePaymentsModule,
+    JarvisIntegrationModule,
   ],
   controllers: [AppController],
 })

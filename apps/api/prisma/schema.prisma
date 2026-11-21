@@ -1386,6 +1386,8 @@ model CustomerRewardGoal {
 
   @@index([businessId, customerId])
   @@index([businessId, status])
+  @@index([businessId, unlockedAt])
+  @@index([businessId, redeemedAt])
   @@index([incentiveDefinitionId, status])
   @@map("customer_reward_goals")
 }
@@ -1476,6 +1478,7 @@ model RewardGoalBonusStamp {
   returnChallenge ReturnChallenge?   @relation(fields: [returnChallengeId], references: [id], onDelete: Cascade)
 
   @@index([rewardGoalId])
+  @@index([businessId, createdAt])
   @@map("reward_goal_bonus_stamps")
 }
 
@@ -1922,6 +1925,47 @@ model Subscription {
 }
 
 // ---------------------------------------------------------------------------
+// Internal read-only integration credentials (Jarvis and future agents).
+// The plaintext token is never persisted. `tokenPrefix` is only a random
+// selector; `tokenHash` is an HMAC-SHA-256 made with an environment pepper.
+// ---------------------------------------------------------------------------
+
+model IntegrationCredential {
+  id          String    @id @default(uuid())
+  name        String
+  tokenPrefix String    @unique @map("token_prefix")
+  tokenHash   String    @map("token_hash")
+  scopes      String[]
+  expiresAt   DateTime? @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  lastUsedAt  DateTime? @map("last_used_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  accessLogs IntegrationAccessLog[]
+
+  @@index([revokedAt])
+  @@map("integration_credentials")
+}
+
+model IntegrationAccessLog {
+  id           String   @id @default(uuid())
+  credentialId String?  @map("credential_id")
+  method       String
+  path         String
+  outcome      String
+  statusCode   Int?     @map("status_code")
+  ipHash       String?  @map("ip_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  credential IntegrationCredential? @relation(fields: [credentialId], references: [id], onDelete: SetNull)
+
+  @@index([credentialId, createdAt])
+  @@index([createdAt])
+  @@map("integration_access_logs")
+}
+
+// ---------------------------------------------------------------------------
 // AuditLog
 // ---------------------------------------------------------------------------
 
@@ -2036,6 +2080,7 @@ model Customer {
   consentEvents            CustomerConsentEvent[]
 
   @@index([businessId])
+  @@index([businessId, createdAt])
   @@index([businessId, isActive])
   @@index([businessId, phoneE164])
   @@index([businessId, birthday])
@@ -2263,6 +2308,7 @@ model CampaignExecution {
   message  Message? @relation(fields: [messageId], references: [id])
 
   @@index([businessId])
+  @@index([businessId, executedAt])
   @@index([campaignId])
   @@index([customerId])
   @@index([messageId])
@@ -3038,6 +3084,7 @@ model BenefitParticipation {
   // único.
   @@index([benefitId, customerId])
   @@index([businessId])
+  @@index([businessId, redeemedAt])
   @@index([benefitId])
   @@index([customerId])
   @@index([raffleDrawId])

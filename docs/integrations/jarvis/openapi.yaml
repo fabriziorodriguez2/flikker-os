@@ -1,0 +1,395 @@
+openapi: 3.1.0
+info:
+  title: Flikker Internal Jarvis API
+  version: 1.0.0
+  description: Read-only, aggregate-first internal API. Null means unavailable; zero means observed with no events.
+servers:
+  - url: https://{host}/integrations/jarvis/v1
+    variables:
+      host:
+        default: api.example.com
+security:
+  - JarvisToken: []
+tags:
+  - name: System
+  - name: Businesses
+  - name: Platform
+  - name: Commercial
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Integration health and contract version
+      x-required-scopes: [health:read]
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+              example: {status: ok, integration: jarvis, contractVersion: 1.0.0, readOnly: true, generatedAt: "2026-11-21T15:00:00.000Z"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Disabled"}
+  /businesses:
+    get:
+      tags: [Businesses]
+      summary: Paginated businesses
+      x-required-scopes: [businesses:read]
+      parameters:
+        - {$ref: "#/components/parameters/Page"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {in: query, name: search, schema: {type: string}}
+        - {in: query, name: country, schema: {type: string}}
+        - {in: query, name: industry, schema: {type: string}}
+        - {in: query, name: status, schema: {type: string}}
+        - {in: query, name: subscriptionStatus, schema: {type: string}}
+      responses:
+        "200":
+          description: Business page
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Page"}
+                  - type: object
+                    properties:
+                      data: {type: array, items: {$ref: "#/components/schemas/BusinessListItem"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /businesses/{id}/summary:
+    get:
+      tags: [Businesses]
+      summary: Aggregate commercial summary
+      x-required-scopes: [businesses:read]
+      parameters: [{$ref: "#/components/parameters/BusinessId"}]
+      responses:
+        "200":
+          description: Summary without consumer PII
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BusinessSummary"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /businesses/{id}/activity:
+    get:
+      tags: [Businesses]
+      summary: Time-bucketed activity and equal previous-period comparison
+      x-required-scopes: [businesses:read, metrics:read]
+      parameters:
+        - {$ref: "#/components/parameters/BusinessId"}
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+        - {$ref: "#/components/parameters/Granularity"}
+      responses:
+        "200":
+          description: Aggregates; no consumer identities
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Activity"}
+              example:
+                businessId: 11111111-1111-1111-1111-111111111111
+                range: {from: "2026-11-01T00:00:00.000Z", to: "2026-11-08T00:00:00.000Z", granularity: day}
+                totals: {checkins: 31, newCustomers: 9, activeCustomers: 22, recurringCustomers: 8, bonusStampsAwarded: 4, stampsAwarded: null, rewardsEarned: 3, rewardsRedeemed: 2, benefitsRedeemed: 2, reviewsPublished: 5, campaignsCreated: 1, campaignExecutions: 12}
+                previousPeriod: {from: "2026-10-25T00:00:00.000Z", to: "2026-11-01T00:00:00.000Z", totals: {checkins: 25}}
+                series: []
+                unavailable: {stampsAwarded: "Visit-based stamps are not independent events.", invoices: "No Flikker SaaS invoice model exists."}
+                dataUpdatedAt: "2026-11-21T15:00:00.000Z"
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /metrics:
+    get:
+      tags: [Platform]
+      summary: Global platform metrics
+      x-required-scopes: [metrics:read]
+      parameters:
+        - {in: query, name: from, required: false, schema: {type: string, format: date-time}}
+        - {in: query, name: to, required: false, schema: {type: string, format: date-time}}
+        - {$ref: "#/components/parameters/Granularity"}
+      responses:
+        "200":
+          description: Global aggregates and adoption
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlatformMetrics"}
+              example:
+                businesses: {registered: 48, enabledActiveStatus: 31, activeSubscription: 20, registeredInRange: 4, withActivityInRange: 25, usingProductLast30Days: 22}
+                totals: {checkins: 12480, customersRegistered: 3910}
+                featureAdoption: {checkinV2Available: 29, rewardGoalsUsed: 18, campaignsUsed: 15, googleReviewsConnectedOrSynced: 21, denominator: 48}
+                geography: {byCountry: [{country: UY, businesses: 44}], byBranchCity: [{city: Montevideo, branches: 32}], note: City is distributed by active branch.}
+                byIndustry: [{industry: cafe, businesses: 12}]
+                evolution: []
+                range: {from: "2026-08-23T00:00:00.000Z", to: "2026-11-21T00:00:00.000Z", granularity: month}
+                dataUpdatedAt: "2026-11-21T15:00:00.000Z"
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /subscriptions:
+    get:
+      tags: [Commercial]
+      summary: Paginated subscriptions
+      x-required-scopes: [subscriptions:read]
+      parameters:
+        - {$ref: "#/components/parameters/Page"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {in: query, name: status, schema: {type: string}}
+        - {in: query, name: plan, description: Plan slug, schema: {type: string}}
+      responses:
+        "200":
+          description: Subscription page. Prices come from the current plan catalog, not a contract snapshot.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/Page"}
+                  - type: object
+                    properties:
+                      data: {type: array, items: {$ref: "#/components/schemas/Subscription"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /billing:
+    get:
+      tags: [Commercial]
+      summary: Confirmed billing data availability and upcoming subscription period ends
+      x-required-scopes: [billing:read]
+      parameters:
+        - {$ref: "#/components/parameters/Page"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {in: query, name: status, schema: {type: string}}
+        - {in: query, name: plan, schema: {type: string}}
+      responses:
+        "200":
+          description: Invoices/payments are unavailable, never inferred
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Billing"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /product:
+    get:
+      tags: [Platform]
+      summary: Verifiable modules and active plans
+      x-required-scopes: [product:read]
+      responses:
+        "200":
+          description: Product catalog
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Product"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+components:
+  securitySchemes:
+    JarvisToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque fkj token
+      description: Dedicated integration token; never a user, admin, JWT or impersonation token.
+  parameters:
+    Page: {in: query, name: page, schema: {type: integer, minimum: 1, default: 1}}
+    PageSize: {in: query, name: pageSize, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+    BusinessId: {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    From: {in: query, name: from, required: true, description: Inclusive ISO-8601 instant, schema: {type: string, format: date-time}}
+    To: {in: query, name: to, required: true, description: Exclusive ISO-8601 instant; range max 366 days, schema: {type: string, format: date-time}}
+    Granularity: {in: query, name: granularity, required: false, schema: {type: string, enum: [day, week, month], default: day}}
+  responses:
+    BadRequest: {description: Invalid query or date range, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    Unauthorized: {description: Missing, invalid, expired or revoked token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    Forbidden: {description: Insufficient scope, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    NotFound: {description: Resource not found, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    RateLimited: {description: 30 requests per minute limit exceeded, headers: {Retry-After: {schema: {type: integer}}}, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    Disabled: {description: Integration disabled or missing secure configuration, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  schemas:
+    Error:
+      type: object
+      required: [statusCode, message, timestamp, path]
+      properties:
+        statusCode: {type: integer}
+        message: {oneOf: [{type: string}, {type: array, items: {type: string}}]}
+        timestamp: {type: string, format: date-time}
+        path: {type: string}
+        requestId: {type: [string, "null"]}
+    Health:
+      type: object
+      required: [status, integration, contractVersion, readOnly, generatedAt]
+      properties:
+        status: {const: ok}
+        integration: {const: jarvis}
+        contractVersion: {type: string}
+        readOnly: {const: true}
+        generatedAt: {type: string, format: date-time}
+    Pagination:
+      type: object
+      required: [page, pageSize, total, totalPages]
+      properties:
+        page: {type: integer}
+        pageSize: {type: integer}
+        total: {type: integer}
+        totalPages: {type: integer}
+    Page:
+      type: object
+      required: [data, pagination, dataUpdatedAt]
+      properties:
+        data: {type: array, items: {type: object}}
+        pagination: {$ref: "#/components/schemas/Pagination"}
+        dataUpdatedAt: {type: string, format: date-time}
+    BusinessRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+    BusinessListItem:
+      type: object
+      required: [id, name, country, registeredAt, status, enabled, branchCount]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        country: {type: string}
+        city: {type: [string, "null"]}
+        industry: {type: [string, "null"]}
+        registeredAt: {type: string, format: date-time}
+        status: {type: string}
+        enabled: {type: boolean}
+        branchCount: {type: integer}
+        plan: {oneOf: [{$ref: "#/components/schemas/PlanRef"}, {type: "null"}]}
+        subscriptionStatus: {type: [string, "null"]}
+        lastRelevantActivityAt: {type: [string, "null"], format: date-time}
+    PlanRef:
+      type: object
+      properties: {name: {type: string}, slug: {type: string}}
+    BusinessSummary:
+      type: object
+      required: [business, onboarding, features, metrics, dataUpdatedAt]
+      properties:
+        business: {type: object, additionalProperties: true}
+        onboarding: {type: object, additionalProperties: true}
+        features: {type: object, additionalProperties: true}
+        subscription: {type: [object, "null"], additionalProperties: true}
+        metrics: {type: object, additionalProperties: {type: integer}}
+        dataUpdatedAt: {type: string, format: date-time}
+    ActivityTotals:
+      type: object
+      properties:
+        checkins: {type: integer}
+        newCustomers: {type: integer}
+        activeCustomers: {type: integer}
+        recurringCustomers: {type: integer}
+        bonusStampsAwarded: {type: integer}
+        stampsAwarded: {type: "null", description: Unavailable, not zero}
+        rewardsEarned: {type: integer}
+        rewardsRedeemed: {type: integer}
+        benefitsRedeemed: {type: integer}
+        reviewsPublished: {type: integer}
+        campaignsCreated: {type: integer}
+        campaignExecutions: {type: integer}
+    Activity:
+      type: object
+      required: [businessId, range, totals, previousPeriod, series, unavailable, dataUpdatedAt]
+      properties:
+        businessId: {type: string, format: uuid}
+        range: {type: object, additionalProperties: true}
+        totals: {$ref: "#/components/schemas/ActivityTotals"}
+        previousPeriod: {type: object, additionalProperties: true}
+        series: {type: array, items: {allOf: [{$ref: "#/components/schemas/ActivityTotals"}, {type: object, properties: {periodStart: {type: string, format: date-time}}}]}}
+        unavailable: {type: object, additionalProperties: {type: string}}
+        dataUpdatedAt: {type: string, format: date-time}
+    Subscription:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        business: {$ref: "#/components/schemas/BusinessRef"}
+        plan: {type: object, additionalProperties: true}
+        currency: {type: string}
+        priceAmount: {type: integer}
+        priceSource: {const: current_plan_catalog_not_contract_snapshot}
+        startedAt: {type: string, format: date-time}
+        status: {type: string, enum: [TRIALING, ACTIVE, PAST_DUE, CANCELED]}
+        nextRenewalAt: {type: [string, "null"], format: date-time}
+        currentPeriodEnd: {type: string, format: date-time}
+        trialEndsAt: {type: [string, "null"], format: date-time}
+        canceledAt: {type: [string, "null"], format: date-time}
+    Billing:
+      type: object
+      required: [availability, invoices, confirmedPayments, upcomingRenewals, pagination, dataUpdatedAt]
+      properties:
+        availability: {type: object, additionalProperties: true}
+        invoices: {type: array, maxItems: 0}
+        confirmedPayments: {type: array, maxItems: 0}
+        upcomingRenewals: {type: array, items: {type: object, additionalProperties: true}}
+        pagination: {$ref: "#/components/schemas/Pagination"}
+        dataUpdatedAt: {type: string, format: date-time}
+    PlatformMetrics:
+      type: object
+      required: [businesses, totals, featureAdoption, geography, byIndustry, evolution, range, dataUpdatedAt]
+      properties:
+        businesses:
+          type: object
+          required: [registered, enabledActiveStatus, activeSubscription, registeredInRange, withActivityInRange, usingProductLast30Days]
+          properties:
+            registered: {type: integer}
+            enabledActiveStatus: {type: integer}
+            activeSubscription: {type: integer}
+            registeredInRange: {type: integer}
+            withActivityInRange: {type: integer}
+            usingProductLast30Days: {type: integer}
+        totals:
+          type: object
+          properties: {checkins: {type: integer}, customersRegistered: {type: integer}}
+        featureAdoption:
+          type: object
+          properties:
+            checkinV2Available: {type: integer}
+            rewardGoalsUsed: {type: integer}
+            campaignsUsed: {type: integer}
+            googleReviewsConnectedOrSynced: {type: integer}
+            denominator: {type: integer}
+        geography: {type: object, additionalProperties: true}
+        byIndustry: {type: array, items: {type: object, properties: {industry: {type: [string, "null"]}, businesses: {type: integer}}}}
+        evolution: {type: array, items: {type: object, additionalProperties: true}}
+        range: {type: object, additionalProperties: true}
+        dataUpdatedAt: {type: string, format: date-time}
+    Product:
+      type: object
+      required: [contractVersion, modules, plans, futureFeatures, futureFeaturesUnavailableReason, dataUpdatedAt]
+      properties:
+        contractVersion: {type: string}
+        modules:
+          type: array
+          items:
+            type: object
+            required: [key, implemented, availability]
+            properties: {key: {type: string}, implemented: {type: boolean}, availability: {type: string}}
+        plans:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              name: {type: string}
+              slug: {type: string}
+              description: {type: [string, "null"]}
+              currency: {type: string}
+              priceAmount: {type: integer}
+              trialDays: {type: integer}
+              maxBranches: {type: integer}
+              maxMembers: {type: integer}
+              maxCampaigns: {type: integer}
+              maxCustomers: {type: [integer, "null"]}
+              messageQuotaMonthly: {type: integer}
+        futureFeatures: {type: "null"}
+        futureFeaturesUnavailableReason: {type: string}
+        dataUpdatedAt: {type: string, format: date-time}
