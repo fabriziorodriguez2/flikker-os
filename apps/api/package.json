@@ -22,6 +22,7 @@
     "emails:preview": "ts-node -r tsconfig-paths/register scripts/preview-emails.ts",
     "emails:check-previews": "node scripts/check-email-previews.cjs",
     "jarvis:credentials": "ts-node -r tsconfig-paths/register scripts/jarvis-credentials.ts",
+    "jarvis:smoke": "node scripts/smoke-jarvis.cjs",
     "seed": "ts-node -r tsconfig-paths/register prisma/seed.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate:deploy": "prisma migrate deploy",

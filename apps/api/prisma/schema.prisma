@@ -3334,6 +3334,7 @@ model Visit {
   @@unique([businessId, customerId, presenceChallengeId])
   @@index([businessId])
   @@index([businessId, occurredAt])
+  @@index([occurredAt])
   @@index([customerId])
   @@index([customerId, occurredAt])
   @@index([businessId, customerId, visitDayKey])

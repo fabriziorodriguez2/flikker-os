@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { JARVIS_SCOPES } from '../src/modules/integrations/jarvis/jarvis.constants';
@@ -19,6 +21,11 @@ async function main() {
     if (command === 'create') {
       const name = option(args, '--name');
       if (!name) throw new Error('--name is required');
+      const tokenFile = option(args, '--token-file');
+      if (!tokenFile)
+        throw new Error(
+          '--token-file is required so the token is never printed to logs',
+        );
       const requested = (option(args, '--scopes') ?? JARVIS_SCOPES.join(','))
         .split(',')
         .map((scope) => scope.trim())
@@ -46,10 +53,27 @@ async function main() {
         },
         select: { id: true, name: true, scopes: true, expiresAt: true },
       });
-      process.stdout.write(
-        `${JSON.stringify({ ...credential, token: generated.token }, null, 2)}\n` +
-          'Store the token now; it cannot be recovered.\n',
-      );
+      try {
+        writeFileSync(resolve(tokenFile), generated.token, {
+          encoding: 'utf8',
+          flag: 'wx',
+          mode: 0o600,
+        });
+        process.stdout.write(
+          `${JSON.stringify(credential, null, 2)}\n` +
+            'Credential created; token written once to the requested file.\n',
+        );
+      } catch (error) {
+        await prisma.integrationCredential.update({
+          where: { id: credential.id },
+          data: { revokedAt: new Date() },
+        });
+        throw new Error(
+          `Token file could not be created; the new credential was revoked: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
       return;
     }
     if (command === 'revoke') {
@@ -81,7 +105,7 @@ async function main() {
       return;
     }
     throw new Error(
-      'Usage: jarvis:credentials -- create --name NAME [--scopes a,b] [--expires-at ISO] | revoke --id ID | list',
+      'Usage: jarvis:credentials -- create --name NAME [--scopes a,b] [--expires-at ISO] [--token-file PATH] | revoke --id ID | list',
     );
   } finally {
     await prisma.$disconnect();

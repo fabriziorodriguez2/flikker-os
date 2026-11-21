@@ -31,9 +31,12 @@ CREATE INDEX "integration_access_logs_created_at_idx" ON "integration_access_log
 ALTER TABLE "integration_access_logs" ADD CONSTRAINT "integration_access_logs_credential_id_fkey" FOREIGN KEY ("credential_id") REFERENCES "integration_credentials"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- Bounded Jarvis activity aggregations filter by tenant and event time.
-CREATE INDEX "Customer_businessId_createdAt_idx" ON "Customer"("businessId", "createdAt");
-CREATE INDEX "customer_reward_goals_business_id_unlocked_at_idx" ON "customer_reward_goals"("business_id", "unlocked_at");
-CREATE INDEX "customer_reward_goals_business_id_redeemed_at_idx" ON "customer_reward_goals"("business_id", "redeemed_at");
-CREATE INDEX "reward_goal_bonus_stamps_business_id_created_at_idx" ON "reward_goal_bonus_stamps"("business_id", "created_at");
-CREATE INDEX "benefit_participations_business_id_redeemed_at_idx" ON "benefit_participations"("business_id", "redeemed_at");
-CREATE INDEX "CampaignExecution_businessId_executedAt_idx" ON "CampaignExecution"("businessId", "executedAt");
+-- CONCURRENTLY avoids blocking writes while PostgreSQL scans existing tables.
+-- Prisma PostgreSQL migrations are not wrapped in a transaction by default.
+CREATE INDEX CONCURRENTLY "Customer_businessId_createdAt_idx" ON "Customer"("businessId", "createdAt");
+CREATE INDEX CONCURRENTLY "customer_reward_goals_business_id_unlocked_at_idx" ON "customer_reward_goals"("business_id", "unlocked_at");
+CREATE INDEX CONCURRENTLY "customer_reward_goals_business_id_redeemed_at_idx" ON "customer_reward_goals"("business_id", "redeemed_at");
+CREATE INDEX CONCURRENTLY "reward_goal_bonus_stamps_business_id_created_at_idx" ON "reward_goal_bonus_stamps"("business_id", "created_at");
+CREATE INDEX CONCURRENTLY "benefit_participations_business_id_redeemed_at_idx" ON "benefit_participations"("business_id", "redeemed_at");
+CREATE INDEX CONCURRENTLY "CampaignExecution_businessId_executedAt_idx" ON "CampaignExecution"("businessId", "executedAt");
+CREATE INDEX CONCURRENTLY "visits_occurred_at_idx" ON "visits"("occurred_at");
