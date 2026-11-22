@@ -5,6 +5,7 @@ import {
   RewardGoalStatus,
 } from '@prisma/client';
 import { ReturnChallengeService } from './return-challenge.service';
+import { queryRawFromCounts } from '../reward-goals/goal-progress-inputs.test-helper';
 
 const BIZ = 'biz-1';
 const CUST = 'cust-1';
@@ -119,7 +120,9 @@ function buildHarness(options: Options = {}) {
     rewardGoalBonusStamp: { create: stampCreate, count: bonusStampCount },
     customerRewardGoal: { findFirst: goalFindFirst },
     visit: { count: visitCount },
+    $queryRaw: undefined as unknown,
   };
+  tx.$queryRaw = queryRawFromCounts(tx);
 
   const prisma = {
     returnChallenge: {

@@ -1,4 +1,5 @@
 import { RewardGoalOrchestratorService } from './reward-goal-orchestrator.service';
+import { queryRawFromCounts } from './goal-progress-inputs.test-helper';
 
 const NOW = new Date('2026-09-05T12:00:00.000Z');
 
@@ -34,7 +35,9 @@ function makeDeps(
     rewardGoalBonusStamp: {
       count: jest.fn().mockResolvedValue(options.bonusStampCount ?? 0),
     },
+    $queryRaw: undefined as unknown,
   };
+  prisma.$queryRaw = queryRawFromCounts(prisma);
   const engine = {
     evaluate: jest.fn().mockResolvedValue(
       options.engineDecision ?? {
@@ -151,6 +154,7 @@ describe('RewardGoalOrchestratorService — creating a new goal (Fase E §27)', 
         progressVisits: 0,
         visitProgress: 0,
         bonusStamps: 0,
+        commerceStamps: 0,
         targetAdditionalVisits: 1,
         remainingVisits: 1,
       },
@@ -199,6 +203,7 @@ describe('RewardGoalOrchestratorService — creating a new goal (Fase E §27)', 
         progressVisits: 1,
         visitProgress: 1,
         bonusStamps: 0,
+        commerceStamps: 0,
         targetAdditionalVisits: 3,
         remainingVisits: 2,
       },

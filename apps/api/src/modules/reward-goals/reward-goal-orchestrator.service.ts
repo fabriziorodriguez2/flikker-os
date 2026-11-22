@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { resolveCustomerSegment } from './resolve-customer-segment';
 import { computeGoalProgress } from './reward-goal-progress';
+import { loadGoalProgressInput } from './goal-progress-inputs';
 import { RewardGoalEngineService } from './reward-goal-engine.service';
 import {
   RewardGoalUnlockService,
@@ -17,6 +18,8 @@ export interface RewardGoalPublicView {
     visitProgress: number;
     /** Breakdown — how many of `progressVisits` came from a feedback bonus. */
     bonusStamps: number;
+    /** C5.1 — Breakdown: how many came from online purchases (days with no visit). */
+    commerceStamps: number;
     targetAdditionalVisits: number;
     remainingVisits: number;
   } | null;
@@ -64,6 +67,7 @@ export function viewFromUnlockResult(
         progressVisits: unlockResult.progressVisits,
         visitProgress: unlockResult.visitProgress,
         bonusStamps: unlockResult.bonusStamps,
+        commerceStamps: unlockResult.commerceStamps,
         targetAdditionalVisits: unlockResult.targetAdditionalVisits,
         remainingVisits: Math.max(
           0,
@@ -116,6 +120,42 @@ export class RewardGoalOrchestratorService {
   }
 
   /**
+   * C5.1 — Equivalente de `afterVisit` para una compra online acreditada: el
+   * mismo desbloqueo guardado y, si el cliente no tiene tarjeta, el mismo
+   * motor decide si arranca una (con sus reglas de segmento, cooldown y cupo).
+   * Nunca crea ni desbloquea en la misma llamada (Fase E §27).
+   *
+   * `foundingAt`: momento comercial de la compra. Si el motor crea la tarjeta
+   * ahora, su `activatedAt` queda justo antes de la compra (como con la visita
+   * fundadora), así esa compra cuenta como el primer sello. Solo se usa si es
+   * reciente (24 h): una compra vieja no reabre una ventana pasada.
+   */
+  async afterCommerceCredit(
+    businessId: string,
+    customerId: string,
+    timezone: string,
+    foundingAt: Date,
+    now: Date = new Date(),
+  ): Promise<RewardGoalPublicView> {
+    const unlockResult = await this.unlock.evaluateUnlock(
+      businessId,
+      customerId,
+      now,
+    );
+    const view = viewFromUnlockResult(unlockResult);
+    if (view) return view;
+    if (unlockResult.status !== 'no_active_goal') return NOTHING;
+
+    const recent = now.getTime() - foundingAt.getTime() <= 24 * 60 * 60 * 1000;
+    return this.maybeCreateGoal(
+      businessId,
+      customerId,
+      timezone,
+      recent && foundingAt <= now ? foundingAt : now,
+    );
+  }
+
+  /**
    * Read-only progress, with no side effect — never unlocks, never creates a
    * goal. Used by `GET /me`, which must stay a pure read: an unlock or a new
    * goal must only ever be triggered by an actual Visit (Fase E §27's "never
@@ -154,17 +194,14 @@ export class RewardGoalOrchestratorService {
     customerId: string,
     goal: { id: string; activatedAt: Date; targetAdditionalVisits: number },
   ) {
-    const [visitProgress, bonusStamps] = await Promise.all([
-      this.prisma.visit.count({
-        where: { businessId, customerId, occurredAt: { gt: goal.activatedAt } },
-      }),
-      this.prisma.rewardGoalBonusStamp.count({
-        where: { rewardGoalId: goal.id },
-      }),
-    ]);
+    const inputs = await loadGoalProgressInput(this.prisma, {
+      id: goal.id,
+      businessId,
+      customerId,
+      activatedAt: goal.activatedAt,
+    });
     return computeGoalProgress({
-      visitProgress,
-      bonusStamps,
+      ...inputs,
       targetAdditionalVisits: goal.targetAdditionalVisits,
     });
   }
@@ -238,6 +275,7 @@ export class RewardGoalOrchestratorService {
         progressVisits: 0,
         visitProgress: 0,
         bonusStamps: 0,
+        commerceStamps: 0,
         targetAdditionalVisits: decision.targetAdditionalVisits,
         remainingVisits: decision.targetAdditionalVisits,
       },

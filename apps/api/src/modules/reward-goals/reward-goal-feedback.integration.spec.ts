@@ -217,6 +217,7 @@ describe('Reward Goals — feedback bonus (integration)', () => {
           progressVisits: 0,
           visitProgress: 0,
           bonusStamps: 0,
+          commerceStamps: 0,
           targetAdditionalVisits: 2,
           remainingVisits: 2,
         },
@@ -246,6 +247,7 @@ describe('Reward Goals — feedback bonus (integration)', () => {
           progressVisits: 1,
           visitProgress: 1,
           bonusStamps: 0,
+          commerceStamps: 0,
           targetAdditionalVisits: 2,
           remainingVisits: 1,
         },
@@ -310,6 +312,7 @@ describe('Reward Goals — feedback bonus (integration)', () => {
         progressVisits: 4,
         visitProgress: 3,
         bonusStamps: 1,
+        commerceStamps: 0,
         targetAdditionalVisits: 5,
       });
       expect(feedbackResult.rewardGoal.unlockedNow).toBe(false);
@@ -338,6 +341,7 @@ describe('Reward Goals — feedback bonus (integration)', () => {
           progressVisits: 1,
           visitProgress: 1,
           bonusStamps: 0,
+          commerceStamps: 0,
           targetAdditionalVisits: 5,
           remainingVisits: 4,
         },

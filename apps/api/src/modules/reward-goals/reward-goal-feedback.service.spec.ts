@@ -64,6 +64,7 @@ function makeDeps(
         progressVisits: 1,
         visitProgress: 0,
         bonusStamps: 1,
+        commerceStamps: 0,
         targetAdditionalVisits: 2,
         incentiveName: 'Capuccino gratis',
       },
@@ -226,6 +227,7 @@ describe('RewardGoalFeedbackService — toggle del sello bonus (§3 follow-up)',
         progressVisits: 1, // sin cambios respecto de antes de este feedback
         visitProgress: 1,
         bonusStamps: 0,
+        commerceStamps: 0,
         targetAdditionalVisits: 2,
         incentiveName: 'Capuccino gratis',
       },
@@ -247,6 +249,7 @@ describe('RewardGoalFeedbackService — toggle del sello bonus (§3 follow-up)',
     expect(result.rewardGoal.goal).toMatchObject({
       progressVisits: 1,
       bonusStamps: 0,
+      commerceStamps: 0,
     });
   });
 

@@ -111,9 +111,15 @@ export class CustomerLoyaltyService {
       availableDirectBenefits.map((b) => b.customerId),
     );
 
-    const bonusByGoal = await this.repository.countBonusStampsByGoal(
-      businessId,
-      activeGoals.map((g) => g.id),
+    // C5.1 — Insumos del progreso desde el conteo compartido (visitas + bonus +
+    // compras online), el mismo que usan el desbloqueo y el detalle.
+    const progressInputs = await this.repository.loadProgressInputs(
+      activeGoals.map((g) => ({
+        id: g.id,
+        businessId,
+        customerId: g.customerId,
+        activatedAt: g.activatedAt,
+      })),
     );
 
     const goalByCustomer = new Map(activeGoals.map((g) => [g.customerId, g]));
@@ -134,14 +140,13 @@ export class CustomerLoyaltyService {
       const goal = goalByCustomer.get(customer.id);
       const card = goal
         ? (() => {
-            // Mismas dos fuentes que el detalle, misma aritmética compartida:
-            // visitas posteriores a la activación + sellos bonus.
-            const visitProgress = visitDates.filter(
-              (d) => d.getTime() > goal.activatedAt.getTime(),
-            ).length;
+            // Mismas fuentes que el detalle, misma aritmética compartida.
             const progress = computeGoalProgress({
-              visitProgress,
-              bonusStamps: bonusByGoal.get(goal.id) ?? 0,
+              ...(progressInputs.get(goal.id) ?? {
+                visitProgress: 0,
+                bonusStamps: 0,
+                commerceStamps: 0,
+              }),
               targetAdditionalVisits: goal.targetAdditionalVisits,
             });
             return {

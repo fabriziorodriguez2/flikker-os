@@ -1,3 +1,7 @@
+import {
+  loadGoalProgressInputs,
+  type GoalWindow,
+} from '../../reward-goals/goal-progress-inputs';
 import { Injectable } from '@nestjs/common';
 import {
   CustomerEventType,
@@ -138,15 +142,13 @@ export class CustomerLoyaltyRepository {
     });
   }
 
-  /** Sellos bonus por meta, en lote. */
-  async countBonusStampsByGoal(businessId: string, goalIds: string[]) {
-    if (goalIds.length === 0) return new Map<string, number>();
-    const rows = await this.prisma.rewardGoalBonusStamp.groupBy({
-      by: ['rewardGoalId'],
-      where: { businessId, rewardGoalId: { in: goalIds } },
-      _count: { _all: true },
-    });
-    return new Map(rows.map((r) => [r.rewardGoalId, r._count._all]));
+  /**
+   * C5.1 — Insumos del progreso (visitas, bonus y compras online) de varias
+   * tarjetas, con el conteo compartido de `goal-progress-inputs.ts`. Cada
+   * tarjeta ya viene con su `businessId`: nunca cuenta filas de otro negocio.
+   */
+  loadProgressInputs(goals: GoalWindow[]) {
+    return loadGoalProgressInputs(this.prisma, goals);
   }
 
   /**

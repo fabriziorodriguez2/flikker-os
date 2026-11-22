@@ -120,25 +120,28 @@ export class CustomerOverviewService {
       now,
     });
 
-    const bonusByGoal = await this.repository.countBonusStampsByGoal(
-      businessId,
-      goals.map((g) => g.id),
+    // C5.1 — Sellos de cada tarjeta (visitas dentro de su ventana + bonus +
+    // compras online) desde el conteo compartido: el mismo que la lista y el
+    // desbloqueo. La ventana de una tarjeta cerrada termina en su cierre.
+    const progressInputs = await this.repository.loadProgressInputs(
+      goals.map((g) => ({
+        id: g.id,
+        businessId,
+        customerId,
+        activatedAt: g.activatedAt,
+        closedAt: g.unlockedAt ?? g.cancelledAt ?? null,
+      })),
     );
 
-    /** Sellos de una tarjeta: visitas dentro de su ventana + bonus. */
-    const progressOf = (goal: (typeof goals)[number]) => {
-      const closedAt = goal.unlockedAt ?? goal.cancelledAt ?? null;
-      const visitProgress = visitDates.filter(
-        (d) =>
-          d.getTime() > goal.activatedAt.getTime() &&
-          (closedAt === null || d.getTime() <= closedAt.getTime()),
-      ).length;
-      return computeGoalProgress({
-        visitProgress,
-        bonusStamps: bonusByGoal.get(goal.id) ?? 0,
+    const progressOf = (goal: (typeof goals)[number]) =>
+      computeGoalProgress({
+        ...(progressInputs.get(goal.id) ?? {
+          visitProgress: 0,
+          bonusStamps: 0,
+          commerceStamps: 0,
+        }),
         targetAdditionalVisits: goal.targetAdditionalVisits,
       });
-    };
 
     const activeGoal = goals.find((g) => g.status === RewardGoalStatus.ACTIVE);
     const unlockedGoal = goals.find(

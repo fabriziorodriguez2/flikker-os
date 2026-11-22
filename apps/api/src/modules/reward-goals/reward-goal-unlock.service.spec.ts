@@ -1,4 +1,5 @@
 import { RewardGoalUnlockService } from './reward-goal-unlock.service';
+import { queryRawFromCounts } from './goal-progress-inputs.test-helper';
 
 const NOW = new Date('2026-09-05T12:00:00.000Z');
 
@@ -46,7 +47,9 @@ function makeDeps(
         .mockResolvedValue({ timezone: 'America/Montevideo' }),
     },
     retentionAssignment: { findFirst: jest.fn().mockResolvedValue(null) },
+    $queryRaw: undefined as unknown,
   };
+  prisma.$queryRaw = queryRawFromCounts(prisma);
   const decisions = { record: jest.fn().mockResolvedValue(undefined) };
   const issuer = {
     issueForGoal: jest.fn().mockResolvedValue({
@@ -117,6 +120,7 @@ describe('RewardGoalUnlockService — progress (Fase E §13)', () => {
       progressVisits: 1,
       visitProgress: 1,
       bonusStamps: 0,
+      commerceStamps: 0,
       targetAdditionalVisits: 2,
       incentiveName: 'Upgrade gratis',
     });

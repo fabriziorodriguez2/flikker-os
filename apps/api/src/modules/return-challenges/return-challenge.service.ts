@@ -11,6 +11,7 @@ import {
   isWithinWindow,
   resolveChallengeWindow,
 } from './return-challenge-rules';
+import { loadGoalProgressInput } from '../reward-goals/goal-progress-inputs';
 
 /** El desafío vivo de un cliente, tal como lo ve el read-model. */
 export interface ReturnChallengeView {
@@ -222,20 +223,16 @@ export class ReturnChallengeService {
          * alcanzado, `evaluateUnlock` la habría cerrado en una visita
          * anterior. Por eso alcanza con comparar una vez, acá.
          */
-        const [existingBonusStamps, visitsSinceActivation] = await Promise.all([
-          tx.rewardGoalBonusStamp.count({
-            where: { rewardGoalId: goal.id },
-          }),
-          tx.visit.count({
-            where: {
-              businessId: params.businessId,
-              customerId: params.customerId,
-              occurredAt: { gt: goal.activatedAt },
-            },
-          }),
-        ]);
+        // C5.1 — Conteo compartido (`goal-progress-inputs.ts`), dentro de la
+        // misma transacción: visitas + bonus + compras online.
+        const inputs = await loadGoalProgressInput(tx, {
+          id: goal.id,
+          businessId: params.businessId,
+          customerId: params.customerId,
+          activatedAt: goal.activatedAt,
+        });
         const progressWithoutThisBonus =
-          existingBonusStamps + visitsSinceActivation;
+          inputs.bonusStamps + inputs.visitProgress + inputs.commerceStamps;
         const bonusApplied =
           progressWithoutThisBonus < goal.targetAdditionalVisits;
 

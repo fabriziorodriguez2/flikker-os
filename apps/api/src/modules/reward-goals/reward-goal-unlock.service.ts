@@ -9,6 +9,7 @@ import { RewardGoalIssuerService } from './reward-goal-issuer.service';
 import { RewardGoalUnlockNotificationService } from './reward-goal-unlock-notification.service';
 import { RewardGoalEngineService } from './reward-goal-engine.service';
 import { resolveCustomerSegment } from './resolve-customer-segment';
+import { loadGoalProgressInput } from './goal-progress-inputs';
 
 export type UnlockResult =
   | { status: 'no_active_goal' }
@@ -18,6 +19,7 @@ export type UnlockResult =
       progressVisits: number;
       visitProgress: number;
       bonusStamps: number;
+      commerceStamps: number;
       targetAdditionalVisits: number;
       incentiveName: string;
     }
@@ -73,15 +75,16 @@ export class RewardGoalUnlockService {
     });
     if (!goal) return { status: 'no_active_goal' };
 
-    const [visitProgress, bonusStamps] = await Promise.all([
-      this.prisma.visit.count({
-        where: { businessId, customerId, occurredAt: { gt: goal.activatedAt } },
-      }),
-      this.prisma.rewardGoalBonusStamp.count({
-        where: { rewardGoalId: goal.id },
-      }),
-    ]);
-    const progressVisits = visitProgress + bonusStamps;
+    // C5.1 — Mismo conteo que todas las pantallas (`goal-progress-inputs.ts`):
+    // visitas + bonus + compras online (sin doble conteo por día).
+    const { visitProgress, bonusStamps, commerceStamps } =
+      await loadGoalProgressInput(this.prisma, {
+        id: goal.id,
+        businessId,
+        customerId,
+        activatedAt: goal.activatedAt,
+      });
+    const progressVisits = visitProgress + bonusStamps + commerceStamps;
 
     if (progressVisits < goal.targetAdditionalVisits) {
       return {
@@ -90,6 +93,7 @@ export class RewardGoalUnlockService {
         progressVisits,
         visitProgress,
         bonusStamps,
+        commerceStamps,
         targetAdditionalVisits: goal.targetAdditionalVisits,
         incentiveName: goal.incentiveDefinition.name,
       };
