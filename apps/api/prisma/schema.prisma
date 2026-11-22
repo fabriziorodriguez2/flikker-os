@@ -717,6 +717,8 @@ model Business {
   intelligencePlans             IntelligencePlan[]
   commerceStore                 CommerceStore?
   commerceMpConnections         CommerceMpConnection[]
+  commerceLoyaltyCredits        CommerceLoyaltyCredit[]
+  commerceLoyaltyEntries        CommerceLoyaltyEntry[]
   commerceZones                 CommerceDeliveryZone[]
   commerceMedia                 CommerceMedia[]
   commerceCategories            CommerceCategory[]
@@ -2078,6 +2080,7 @@ model Customer {
   emailLogs                EmailLog[]
   automationContact        CustomerAutomationContact?
   consentEvents            CustomerConsentEvent[]
+  commerceLoyaltyCredits   CommerceLoyaltyCredit[]
 
   @@index([businessId])
   @@index([businessId, createdAt])
@@ -4432,6 +4435,13 @@ model CommerceStore {
   /// nunca consumen números de pedidos reales.
   nextTestOrderNumber      Int     @default(1) @map("next_test_order_number")
 
+  /// C5.1 — Las compras online completadas y cobradas suman un sello en
+  /// Flikker Pass (1 por pedido, O1). Apagado por defecto.
+  loyaltyStampsEnabled Boolean  @default(false) @map("loyalty_stamps_enabled")
+  /// C5.1 — Importe mínimo elegible: productos menos descuentos, sin envío.
+  /// Null = sin mínimo.
+  loyaltyMinAmount     Decimal? @map("loyalty_min_amount") @db.Decimal(12, 2)
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -4988,6 +4998,10 @@ model CommerceOrder {
   paymentConfirmedById String?   @map("payment_confirmed_by_id")
   refundedAt           DateTime? @map("refunded_at")
   refundedById         String?   @map("refunded_by_id")
+  /// C5.1 — Importe ya devuelto en devoluciones PARCIALES (el flujo que lo
+  /// escribe llega con C4.4/C6). Una devolución total se expresa con
+  /// `paymentStatus` REFUND_PENDING/REFUNDED, no con esta columna.
+  refundedAmount       Decimal   @default(0) @map("refunded_amount") @db.Decimal(12, 2)
 
   /// Código de una lista cerrada (ver order-state.ts).
   closeReason    String?             @map("close_reason")
@@ -5022,6 +5036,7 @@ model CommerceOrder {
   payments      CommercePayment[]
   requests      CommerceOrderRequest[]
   outbox        CommerceOrderOutbox[]
+  loyaltyCredit CommerceLoyaltyCredit?
 
   @@unique([storeId, test, number])
   @@unique([storeId, idempotencyKey])
@@ -5431,4 +5446,109 @@ model CommerceMpOAuthState {
   @@index([businessId, createdAt])
   @@index([expiresAt])
   @@map("commerce_mp_oauth_states")
+}
+
+// ---------------------------------------------------------------------------
+// C5.1 — Compras online como fuente de sellos de Flikker Pass
+// ---------------------------------------------------------------------------
+// No es un segundo motor de fidelización: la tarjeta sigue siendo
+// `CustomerRewardGoal` y el desbloqueo sigue siendo `RewardGoalUnlockService`.
+// Una compra elegible entra como una TERCERA fuente de progreso (además de las
+// visitas y los sellos bonus), nunca como una `Visit` ficticia. El progreso se
+// DERIVA al contar (`goal-progress-inputs.ts`): un día local con visita
+// presencial y compra online suma un solo sello, sin importar el orden.
+
+/// Estado ACTUAL de elegibilidad de la compra (el historial está en
+/// `CommerceLoyaltyEntry`, que nunca se borra ni se edita).
+enum CommerceLoyaltyCreditStatus {
+  /// Todavía no se puede decidir (sin completar, sin cobrar o invitado). Se
+  /// reevalúa con el próximo evento del pedido.
+  PENDING
+  /// Suma (salvo que ese día local ya cuente una visita u otra compra).
+  CREDITED
+  /// Decisión final: no suma. Motivo en `reason`.
+  NOT_ELIGIBLE
+  /// Sumaba y se revirtió (devolución). Final.
+  REVERSED
+}
+
+enum CommerceLoyaltyEntryType {
+  EVALUATED
+  CREDITED
+  ADJUSTED
+  REVERSED
+  REVIEW_OPENED
+  REVIEW_RESOLVED
+}
+
+/// Una fila por pedido: el estado actual de su elegibilidad para Flikker Pass.
+model CommerceLoyaltyCredit {
+  id                    String                      @id @default(uuid())
+  businessId            String                      @map("business_id")
+  orderId               String                      @unique @map("order_id")
+  /// Cliente verificado del pedido (null mientras sea invitado).
+  customerId            String?                     @map("customer_id")
+  /// Programa (tarjeta de sellos) vigente cuando se acreditó.
+  incentiveDefinitionId String?                     @map("incentive_definition_id")
+  status                CommerceLoyaltyCreditStatus
+  /// Código de una lista cerrada (`loyalty-rules.ts`).
+  reason                String
+  /// Momento comercial de la operación: `completedAt` del pedido.
+  occurredAt            DateTime?                   @map("occurred_at")
+  /// Día local del negocio (YYYY-MM-DD) de `occurredAt`. Nunca se recalcula.
+  localDay              String?                     @map("local_day")
+  /// Importe elegible vigente: productos − descuentos − devuelto, sin envío.
+  eligibleAmount        Decimal?                    @map("eligible_amount") @db.Decimal(12, 2)
+  /// Mínimo vigente al acreditar: una devolución parcial se compara con este.
+  minAmountApplied      Decimal?                    @map("min_amount_applied") @db.Decimal(12, 2)
+  /// `commerce_order_reward:<orderId>` — la clave del contrato de C3.5.
+  idempotencyKey        String                      @unique @map("idempotency_key")
+  /// Incidencia para el comercio: OPEN | RESOLVED.
+  reviewStatus          String?                     @map("review_status")
+  /// REWARD_ALREADY_UNLOCKED | REWARD_ALREADY_REDEEMED
+  reviewReason          String?                     @map("review_reason")
+  reviewRewardGoalId    String?                     @map("review_reward_goal_id")
+  reviewResolvedAt      DateTime?                   @map("review_resolved_at")
+  reviewResolvedById    String?                     @map("review_resolved_by_id")
+  creditedAt            DateTime?                   @map("credited_at")
+  reversedAt            DateTime?                   @map("reversed_at")
+  createdAt             DateTime                    @default(now()) @map("created_at")
+  updatedAt             DateTime                    @updatedAt @map("updated_at")
+
+  business Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  order    CommerceOrder          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customer Customer?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  entries  CommerceLoyaltyEntry[]
+
+  @@index([businessId, customerId, status, localDay])
+  @@index([businessId, reviewStatus])
+  @@map("commerce_loyalty_credits")
+}
+
+/// Movimientos del registro: solo se agregan. Una reversión es un movimiento
+/// compensatorio (delta -1), nunca un borrado.
+model CommerceLoyaltyEntry {
+  id             String                   @id @default(uuid())
+  businessId     String                   @map("business_id")
+  creditId       String                   @map("credit_id")
+  orderId        String                   @map("order_id")
+  customerId     String?                  @map("customer_id")
+  type           CommerceLoyaltyEntryType
+  reason         String
+  /// +1 acredita, -1 compensa, 0 informativo.
+  delta          Int                      @default(0)
+  eligibleAmount Decimal?                 @map("eligible_amount") @db.Decimal(12, 2)
+  localDay       String?                  @map("local_day")
+  /// Qué lo disparó: tipo de evento del outbox (y su id) o acción del panel.
+  trigger        String
+  actorUserId    String?                  @map("actor_user_id")
+  metadata       Json?
+  createdAt      DateTime                 @default(now()) @map("created_at")
+
+  business Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  credit   CommerceLoyaltyCredit @relation(fields: [creditId], references: [id], onDelete: Cascade)
+
+  @@index([creditId, createdAt])
+  @@index([businessId, createdAt])
+  @@map("commerce_loyalty_entries")
 }
