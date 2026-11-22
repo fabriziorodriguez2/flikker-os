@@ -13,6 +13,7 @@ const TABS = [
   { href: "/dashboard/commerce/adicionales", label: "Adicionales" },
   { href: "/dashboard/commerce/diseno", label: "Diseño" },
   { href: "/dashboard/commerce/pagos", label: "Pagos" },
+  { href: "/dashboard/commerce/fidelizacion", label: "Fidelización" },
 ];
 
 /** Navegación interna de Commerce, con acceso a la vista previa de la tienda. */
