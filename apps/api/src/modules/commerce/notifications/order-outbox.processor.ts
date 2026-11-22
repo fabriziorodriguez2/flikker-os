@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import { hostname } from 'os';
 import { Prisma, type CommerceOrderOutbox } from '@prisma/client';
@@ -6,6 +6,10 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { scopeSql } from './claim-scope';
 import { templateForEvent } from './commerce-mail-templates';
 import { OrderAlertsService, type AlertKind } from './order-alerts.service';
+import {
+  CommerceLoyaltyService,
+  LOYALTY_TRIGGER_EVENTS,
+} from '../loyalty/commerce-loyalty.service';
 
 export const OUTBOX_MAX_ATTEMPTS = 8;
 export const OUTBOX_LEASE_SECONDS = 60;
@@ -87,6 +91,9 @@ export class OrderOutboxProcessor {
   constructor(
     private readonly prisma: PrismaService,
     private readonly alerts: OrderAlertsService,
+    // C5.1 — Consumidor de fidelización. Opcional solo para módulos de test
+    // que arman el procesador sin Flikker Pass; `OrdersModule` siempre lo provee.
+    @Optional() private readonly loyalty?: CommerceLoyaltyService,
   ) {}
 
   async claim(
@@ -128,6 +135,17 @@ export class OrderOutboxProcessor {
     let failed = 0;
     for (const event of batch) {
       try {
+        // C5.1 — Fidelización ANTES de confirmar el evento, en su propia
+        // transacción (relee el pedido; idempotente). Si falla, el evento
+        // queda FAILED y se reintenta con el mismo backoff: el sello nunca
+        // se pierde por un error transitorio ni se acredita dos veces.
+        if (this.loyalty && LOYALTY_TRIGGER_EVENTS.has(event.type)) {
+          await this.loyalty.reconcileOrder(
+            event.orderId,
+            `outbox:${event.type}:${event.id}`,
+            now,
+          );
+        }
         await this.prisma.$transaction(async (tx) => {
           await this.handle(tx, event, now);
           const done = await tx.commerceOrderOutbox.updateMany({

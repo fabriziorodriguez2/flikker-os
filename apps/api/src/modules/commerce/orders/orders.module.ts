@@ -30,6 +30,7 @@ import {
   PreviewTrackingController,
   PublicTrackingController,
 } from './tracking.controllers';
+import { CommerceLoyaltyModule } from '../loyalty/commerce-loyalty.module';
 
 /**
  * Flikker Commerce — motor de pedidos (C3.3) y avisos/seguimiento (C3.4).
@@ -40,7 +41,7 @@ import {
  * tiempo real del panel por SSE y métricas de operación.
  */
 @Module({
-  imports: [CommerceModule, StorefrontModule],
+  imports: [CommerceModule, StorefrontModule, CommerceLoyaltyModule],
   controllers: [
     // Antes que OrdersController: "/commerce/orders/alerts" no es un ":id".
     OrderAlertsController,
