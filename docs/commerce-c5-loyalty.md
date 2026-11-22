@@ -1,6 +1,6 @@
 # Flikker Commerce — C5: compras online dentro de la fidelización
 
-Estado: **diseño**, sin implementación. Rama local `commerce/c1`. Fecha: 2026-11-22.
+Estado: diseño aprobado (O1–O6). **C5.1 implementada** (§16); C5.2 en adelante, pendiente. Rama local `commerce/c1`. Fecha: 2026-11-22.
 
 Antecedentes:
 - [commerce-c3-design.md](commerce-c3-design.md): §8 y §15.8 dejaron preparado el contrato de fidelización (`order_completed` con `loyalty.eligible`, `claimKey`, `reversalKey` y `localDay`) y el reclamo de compras de invitado (D4).
@@ -538,3 +538,133 @@ Orden recomendado: C5.1 → C5.2 → C5.7 → C5.4 → C5.5 → C5.3 → C5.6. C
 - **Conteo de sellos en cuatro lugares (más tres que los listan):** si uno no usa el helper, la lista y el detalle difieren. Lo cubre un test de coherencia.
 - **OTP por WhatsApp como único factor:** misma confianza que Mi Flikker hoy. Si WhatsApp no está disponible, el login en la tienda tampoco (el invitado siempre funciona).
 - **Migraciones:** con C5 se suman de 1 a 4 migraciones a las 16 de Commerce pendientes en producción.
+
+---
+
+## 16. C5.1 — Implementado
+
+Lo que se construyó, y en qué se apartó del diseño de arriba (§4–§8). Donde difieren, vale esta sección.
+
+### 16.1 Cambio respecto del diseño: sin fila de sello
+
+El diseño proponía una tercera causa en `RewardGoalBonusStamp` y borrar esa fila al revertir. Se descartó por dos pedidos explícitos de C5.1:
+
+- **No borrar historial:** las reversiones son movimientos compensatorios.
+- **El orden de los eventos no cambia el resultado.**
+
+La compra elegible queda en su propio registro, y el progreso de la tarjeta lo **deriva al contar**:
+
+| Pieza | Qué es |
+|---|---|
+| `commerce_loyalty_credits` | Una fila por pedido con su estado **actual**: `PENDING` (sin completar, sin cobrar o invitado; se reevalúa), `CREDITED`, `NOT_ELIGIBLE` (final, con motivo) o `REVERSED` (final). Guarda comercio, cliente, programa, día local, importe elegible, mínimo aplicado, clave de idempotencia (`commerce_order_reward:<orderId>`, la del contrato de C3.5) e incidencia |
+| `commerce_loyalty_entries` | Movimientos **append-only**: un trigger en la base rechaza cualquier `UPDATE`. `CREDITED` +1, `REVERSED` −1, `EVALUATED`, `ADJUSTED`, `REVIEW_OPENED` y `REVIEW_RESOLVED` con 0. Cada uno registra qué lo disparó (evento del outbox con su id, o acción del panel) |
+| `goal-progress-inputs.ts` | **El** conteo, en una sola consulta: visitas (regla histórica, sin cambios), sellos bonus (sin cambios) y compras online, contadas como días locales distintos con un crédito vigente y **sin visita ese día** |
+
+Consecuencias:
+- **Visita y compra el mismo día** cuentan un sello, sin importar cuál llegó primero.
+- **Dos compras el mismo día** cuentan un sello.
+- **Devolver una compra de un día con visita**, o con otra compra válida, no mueve la tarjeta.
+- **Nunca se crea una `Visit` ficticia.**
+
+### 16.2 Cálculo unificado
+
+Los cuatro lugares que calculaban progreso por su cuenta ahora piden a `loadGoalProgressInputs`:
+- `RewardGoalUnlockService.evaluateUnlock`, el desbloqueo;
+- `RewardGoalOrchestratorService.currentView`, que usan el check-in y Mi Flikker;
+- la lista de Clientes, en lote;
+- el detalle del cliente, que también cubre las tarjetas cerradas: su ventana termina en el desbloqueo o la cancelación.
+
+`ReturnChallengeService` usa lo mismo dentro de su transacción.
+
+La aritmética sigue en `computeGoalProgress`, que ahora devuelve `commerceStamps` como desglose. Las 546 pruebas existentes de fidelización pasan sin cambiar sus números. Solo se agregó el campo nuevo a las expectativas.
+
+### 16.3 Consumidor
+
+- **Disparadores:** `CommerceLoyaltyService.reconcileOrder(orderId)` se llama desde el outbox de C3 con `order_completed`, `payment_confirmed`, `refund_required` y `refund_completed`. Corre en su propia transacción, antes de confirmar el evento; si falla, el evento se reintenta.
+- **Lee el pedido, no el evento:** usa el evento solo como aviso y relee el estado real, así que el orden de llegada no cambia el resultado. Nunca acredita por el callback del navegador ni por una confirmación visual del pago.
+- **Lock por pedido** (`pg_advisory_xact_lock`): una fila única por pedido y transiciones solo desde el estado esperado.
+- **Desbloqueo:** fuera de la transacción, `RewardGoalOrchestratorService.afterCommerceCredit` hace lo mismo que tras una visita.
+  - Aplica la transición guardada y el mismo premio y aviso.
+  - Si el cliente no tiene tarjeta, el mismo motor decide si arranca una.
+  - Si el motor la crea ahora, la compra fundadora cuenta como primer sello, igual que la visita fundadora.
+
+### 16.4 Reglas implementadas (`loyalty-rules.ts`)
+
+**No suma (final):**
+
+| Motivo | Cuándo |
+|---|---|
+| `TEST_ORDER` | Pedido de prueba |
+| `ORDER_CLOSED` | Cancelado, rechazado o vencido |
+| `REFUNDED_BEFORE_CREDIT` | Devuelto antes de acreditarse |
+| `CLAIM_WINDOW_EXPIRED` | Más de 30 días desde que se completó (O3) |
+| `PASS_INACTIVE` | El comercio no tiene Flikker Pass activo |
+| `ONLINE_STAMPS_DISABLED` | El comercio no activó los sellos por compra |
+| `BELOW_MINIMUM` | Debajo del importe mínimo |
+
+**Pendiente (se reevalúa con el próximo evento):** `NOT_COMPLETED`, `NOT_PAID` y `GUEST_ORDER`.
+
+**Importe elegible:** productos − descuentos − devuelto, sin envío.
+
+**Devoluciones:**
+- Total (`REFUND_PENDING`/`REFUNDED`): revierte (`FULL_REFUND`).
+- Parcial (`commerce_orders.refunded_amount`): ajusta el importe y conserva el sello mientras siga sobre el mínimo **vigente al acreditar**; debajo, revierte (`PARTIAL_REFUND_BELOW_MINIMUM`).
+- El flujo que escribe devoluciones parciales llega con C4.4/C6. Hoy C3 solo hace devoluciones totales.
+
+**Premio ya desbloqueado o canjeado (O4):** nunca se anula. Si la compra devuelta fue la única operación de ese día, se abre una incidencia (`REWARD_ALREADY_UNLOCKED` o `REWARD_ALREADY_REDEEMED`) que el comercio ve y marca como revisada en Commerce → Fidelización, con auditoría.
+
+### 16.5 Panel
+
+**Commerce → Fidelización** (`/dashboard/commerce/fidelizacion`):
+- interruptor "Las compras online suman sellos": no se activa sin Flikker Pass (409 `PASS_INACTIVE`);
+- importe mínimo;
+- explicación de las reglas;
+- lista "Para revisar".
+
+**API:**
+
+| Endpoint | Quién |
+|---|---|
+| `GET /commerce/loyalty` | Dueño, admin y operador |
+| `PATCH /commerce/loyalty/settings` | Dueño y admin, con auditoría |
+| `GET /commerce/loyalty/orders/:orderId` | Dueño, admin y operador. Estado y movimientos de un pedido, para C5.7 |
+| `POST /commerce/loyalty/reviews/:id/resolve` | Dueño y admin, con auditoría |
+
+### 16.6 Migración
+
+`20261222090000_commerce_loyalty`, aditiva y aplicada solo en `flikker_ci_c2` y `flikker_e2e_demo`:
+- tablas `commerce_loyalty_credits` y `commerce_loyalty_entries`;
+- `commerce_stores.loyalty_stamps_enabled` / `loyalty_min_amount`;
+- `commerce_orders.refunded_amount`;
+- CHECK de coherencia de estados, CHECK de `delta`, trigger append-only e índice parcial para el conteo.
+
+### 16.7 Pruebas
+
+| Suite | Cubre |
+|---|---|
+| `commerce-loyalty.integration.spec.ts` (25, Postgres real) | Compra elegible; sin completar o sin cobrar; sin Pass; opción apagada; bajo mínimo; demo; cancelado; invitado y vínculo posterior; plazo vencido; eventos duplicados; 6 workers concurrentes; caso obligatorio check-in → compra → reembolso que conserva el sello; orden inverso; dos compras el mismo día; días distintos; reembolso sin otra operación con eventos repetidos; reembolso antes del completado; devolución parcial; premio desbloqueado y canjeado; flujo real del panel (efectivo → completar → devolución aceptada → devolución hecha); aislamiento entre comercios; permisos y auditoría de la configuración; trigger append-only; los cuatro lugares coinciden |
+| `loyalty-rules.spec.ts` (14) | Cada regla pura, importes en centésimos |
+| Web `fidelizacion/loyalty.test.tsx` (4) | Pantalla de Fidelización |
+
+---
+
+## 17. Contrato para C5.2 (identidad del comprador)
+
+C5.1 acredita cualquier pedido con `commerce_orders.customer_id` de un cliente verificado. C5.2 solo tiene que completar ese campo de forma segura. Lo que necesita:
+
+1. **Al colocar el pedido** (`OrderPlacementService.place`, misma transacción):
+   - recibir una `CommerceBuyerSession` válida de **esa** tienda (§2);
+   - resolver el `Customer` según §3.2;
+   - escribir `customer_id` y `flikker_account_id`.
+
+   Nada más: `order_completed` ya dispara la acreditación.
+2. **Nunca** completar `customer_id` desde un teléfono escrito en el checkout (§3.1). Un invitado queda en null y su crédito en `PENDING/GUEST_ORDER`.
+3. **Reclamo posterior (C5.4):**
+   - la vinculación condicional (`… WHERE customer_id IS NULL`);
+   - después, `CommerceLoyaltyService.reconcileOrder(orderId, 'claim:<claimId>')`;
+   - el plazo de 30 días (O3) ya lo aplica la regla.
+4. **Cuentas de prueba:** C5.2 se valida igual que C5.1, con clientes verificados de prueba en base local y el OTP con un proveedor simulado (nunca WhatsApp real).
+5. **Prerrequisitos de C5.2:**
+   - el cambio del proxy para dejar pasar solo `flk_store_session`/`flk_store_auth` (§2.3), con sus tests primero;
+   - la tabla `commerce_buyer_sessions` (§5);
+   - un modo simulado del envío de OTP para tests y desarrollo local.
