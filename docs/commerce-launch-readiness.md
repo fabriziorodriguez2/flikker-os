@@ -2,6 +2,25 @@
 
 Estado al cierre de C3.5 (2026-11-17), rama local `commerce/c1` (sin push ni merge). Diseño técnico: [commerce-c3-design.md](commerce-c3-design.md), §15 para C3.5.
 
+## 0. Roadmap (actualizado 2026-11-22)
+
+**Mercado Pago queda aplazado hasta terminar las demás funcionalidades.**
+- Se conservan C4.0 (contrato de cobro y firma de avisos) y C4.1 (vinculación de cuentas con proveedor simulado). Están hechos y sin cambios.
+- No se avanza con la integración financiera real hasta retomar C4.2–C4.5.
+
+| Orden | Fase | Estado |
+|---|---|---|
+| 1 | **C5** — Commerce + Mi Flikker + fidelización | Diseño: [commerce-c5-loyalty.md](commerce-c5-loyalty.md) |
+| 2 | **C6** — Descuentos, promociones y canjes de recompensas en compras online | Pendiente |
+| 3 | **C7** — Analytics y métricas comerciales | Pendiente |
+| 4 | **C8** — Commerce + Intelligence y Autopilot | Pendiente |
+| 5 | **C4.2–C4.5** — Mercado Pago (cobro, avisos, devoluciones, validación real) | Aplazado. Plan en [commerce-c4-mercadopago.md](commerce-c4-mercadopago.md) §11; requiere app de prueba (P0–P9) |
+| 6 | Preparación para el lanzamiento | Este documento |
+
+Hasta retomar C4.2, el único medio de pago es el efectivo, y Mercado Pago sigue "Próximamente" en el checkout.
+
+---
+
 **Criterio:** algo probado solo con simuladores (pagos, email, storage local) **no** está listo para vender. Está listo para probarse con el proveedor real en un entorno de desarrollo.
 
 ---

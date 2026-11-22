@@ -250,6 +250,8 @@ Nada de lo siguiente se puede validar sin una aplicación de Mercado Pago y cuen
 
 ## 11. Plan C4.2–C4.5
 
+> **Aplazado (2026-11-22).** Se retoma después de C5–C8. Ver el roadmap en [commerce-launch-readiness.md](commerce-launch-readiness.md) §0. C4.0 y C4.1 quedan como están.
+
 **C4.2 — Cobro con Mercado Pago (sandbox).** Prerrequisito: P0–P3 OK (o decisión explícita por Preferences tras P9).
 - `OrdersApiCheckoutGateway` (y, solo si se decide, `PreferencesApiCheckoutGateway`) detrás de `CHECKOUT_GATEWAY`.
 - Al confirmar un pedido con Mercado Pago: `PENDING_PAYMENT` + `CommercePayment` con `connectionId`, `environment`, `idempotencyKey`; crear la order; guardar `providerCheckoutId`; redirigir a `checkout_url`.
