@@ -293,7 +293,13 @@ describe('datos del comprador', () => {
     expect(validateBuyer({ name: ' Ana  Pérez ', phone: '099123456' })).toEqual(
       {
         ok: true,
-        value: { name: 'Ana Pérez', phoneE164: '+59899123456', email: null },
+        value: {
+          name: 'Ana Pérez',
+          phoneE164: '+59899123456',
+          email: null,
+          orderedFor: 'SELF',
+          purchaserPhoneE164: '+59899123456',
+        },
       },
     );
     const bad = validateBuyer({ name: 'A', phone: '', email: 'ana@' });
@@ -303,6 +309,57 @@ describe('datos del comprador', () => {
       'phone',
       'email',
     ]);
+  });
+});
+
+describe('C5.4 — quién compra', () => {
+  it('sin elegir (clientes viejos) o "para mí": el celular de contacto es el del comprador', () => {
+    for (const orderedFor of [undefined, 'SELF', 'otra-cosa']) {
+      const r = validateBuyer({ name: 'Ana', phone: '099123456', orderedFor });
+      expect(r.ok && r.value).toMatchObject({
+        orderedFor: 'SELF',
+        purchaserPhoneE164: '+59899123456',
+      });
+    }
+  });
+
+  it('"para otra persona": el contacto NO es el comprador; su celular propio es opcional', () => {
+    const gift = validateBuyer({
+      name: 'Bruno (recibe)',
+      phone: '099111222',
+      orderedFor: 'OTHER',
+    });
+    expect(gift.ok && gift.value).toMatchObject({
+      phoneE164: '+59899111222',
+      orderedFor: 'OTHER',
+      purchaserPhoneE164: null,
+    });
+    const own = validateBuyer({
+      name: 'Bruno (recibe)',
+      phone: '099111222',
+      orderedFor: 'OTHER',
+      purchaserPhone: '098 765 432',
+    });
+    expect(own.ok && own.value.purchaserPhoneE164).toBe('+59898765432');
+    const bad = validateBuyer({
+      name: 'Bruno',
+      phone: '099111222',
+      orderedFor: 'OTHER',
+      purchaserPhone: '12',
+    });
+    expect(!bad.ok && bad.errors.map((e) => e.field)).toEqual([
+      'purchaserPhone',
+    ]);
+  });
+
+  it('con SELF se ignora un "celular propio" distinto (no se puede declarar dos)', () => {
+    const r = validateBuyer({
+      name: 'Ana',
+      phone: '099123456',
+      orderedFor: 'SELF',
+      purchaserPhone: '098000000',
+    });
+    expect(r.ok && r.value.purchaserPhoneE164).toBe('+59899123456');
   });
 });
 

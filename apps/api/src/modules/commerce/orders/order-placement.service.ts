@@ -328,6 +328,7 @@ export class OrderPlacementService {
     let identity: {
       customerId: string;
       flikkerAccountId: string;
+      phoneE164: string;
     } | null = null;
     if (mode === 'public' && buyerSessionToken) {
       const session = await findBuyerSession(
@@ -344,7 +345,11 @@ export class OrderPlacementService {
         name: buyer.value.name,
         email: buyer.value.email,
       });
-      identity = { customerId, flikkerAccountId: session.flikkerAccountId };
+      identity = {
+        customerId,
+        flikkerAccountId: session.flikkerAccountId,
+        phoneE164: session.phoneE164,
+      };
     }
 
     // 5. Stock: descuento condicional por artículo, demanda sumada.
@@ -426,6 +431,14 @@ export class OrderPlacementService {
         customerId: identity?.customerId ?? null,
         flikkerAccountId: identity?.flikkerAccountId ?? null,
         buyerLinkedAt: identity ? now : null,
+        // C5.4 — Quién compra, fijo desde ahora (un trigger impide cambiarlo).
+        // Con sesión, el celular VERIFICADO de la cuenta; sin sesión, el que
+        // la persona declaró como suyo (nunca se deduce del contacto si el
+        // pedido es para otra persona).
+        orderedFor: buyer.value.orderedFor,
+        purchaserPhoneE164: identity
+          ? identity.phoneE164
+          : buyer.value.purchaserPhoneE164,
         buyerName: buyer.value.name,
         buyerPhoneE164: buyer.value.phoneE164,
         buyerEmail: buyer.value.email,
@@ -695,8 +708,20 @@ export function placeRequestHash(dto: PlaceOrderDto): string {
       : null,
     p: dto.paymentMethod ?? null,
     b: buyer.ok
-      ? [buyer.value.name, buyer.value.phoneE164, buyer.value.email]
-      : [dto.buyer?.name ?? '', dto.buyer?.phone ?? '', dto.buyer?.email ?? ''],
+      ? [
+          buyer.value.name,
+          buyer.value.phoneE164,
+          buyer.value.email,
+          buyer.value.orderedFor,
+          buyer.value.purchaserPhoneE164,
+        ]
+      : [
+          dto.buyer?.name ?? '',
+          dto.buyer?.phone ?? '',
+          dto.buyer?.email ?? '',
+          dto.buyer?.orderedFor ?? '',
+          dto.buyer?.purchaserPhone ?? '',
+        ],
     c: dto.consent ? [dto.consent.whatsapp, dto.consent.email] : null,
     n: dto.notes?.trim() ?? '',
     q: dto.acceptedQuoteHash,

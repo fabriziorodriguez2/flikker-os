@@ -721,6 +721,7 @@ model Business {
   commerceLoyaltyEntries        CommerceLoyaltyEntry[]
   commerceBuyerSessions         CommerceBuyerSession[]
   commerceBuyerAuthCodes        CommerceBuyerAuthCode[]
+  commerceOrderClaims           CommerceOrderClaim[]
   commerceZones                 CommerceDeliveryZone[]
   commerceMedia                 CommerceMedia[]
   commerceCategories            CommerceCategory[]
@@ -2082,6 +2083,7 @@ model Customer {
   emailLogs                EmailLog[]
   automationContact        CustomerAutomationContact?
   consentEvents            CustomerConsentEvent[]
+  commerceOrderClaims      CommerceOrderClaim[]
   commerceLoyaltyCredits   CommerceLoyaltyCredit[]
 
   @@index([businessId])
@@ -2130,6 +2132,7 @@ model FlikkerAccount {
   /// C5.2 — Sesiones de comprador, una por tienda. Nunca la sesión global.
   buyerSessions  CommerceBuyerSession[]
   buyerAuthCodes CommerceBuyerAuthCode[]
+  orderClaims    CommerceOrderClaim[]
 
   @@map("flikker_accounts")
 }
@@ -2144,20 +2147,25 @@ model FlikkerAccount {
 // known to exist. Copies the exact same proven mechanics (hashed code, TTL,
 // max attempts, resend cooldown) instead of inventing a weaker one.
 model FlikkerAccountVerification {
-  id         String    @id @default(uuid())
-  phoneE164  String    @map("phone_e164")
+  id         String         @id @default(uuid())
+  phoneE164  String         @map("phone_e164")
   /// C5.2 — Código pedido desde una tienda (login de comprador). Un código de
   /// una tienda solo sirve en esa tienda; los de Mi Flikker tienen null.
-  storeId    String?   @map("store_id")
-  codeHash   String    @map("code_hash")
-  attempts   Int       @default(0)
-  expiresAt  DateTime  @map("expires_at")
-  consumedAt DateTime? @map("consumed_at")
-  createdAt  DateTime  @default(now()) @map("created_at")
+  storeId    String?        @map("store_id")
+  /// C5.4 — Código para reclamar UN pedido de invitado. Nunca sirve para
+  /// login (tienda ni Mi Flikker), y un código de login nunca sirve acá.
+  orderId    String?        @map("order_id")
+  codeHash   String         @map("code_hash")
+  attempts   Int            @default(0)
+  expiresAt  DateTime       @map("expires_at")
+  consumedAt DateTime?      @map("consumed_at")
+  createdAt  DateTime       @default(now()) @map("created_at")
+  claimOrder CommerceOrder? @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([phoneE164])
   @@index([expiresAt])
   @@index([storeId, createdAt])
+  @@index([orderId, createdAt])
   @@map("flikker_account_verifications")
 }
 
@@ -4464,6 +4472,7 @@ model CommerceStore {
   orders         CommerceOrder[]
   buyerSessions  CommerceBuyerSession[]
   buyerAuthCodes CommerceBuyerAuthCode[]
+  orderClaims    CommerceOrderClaim[]
 
   // C2.5 — Diseño de la tienda. Los colores, la portada, el título y la
   // descripción son los de la identidad (arriba): no se duplican acá.
@@ -5004,23 +5013,33 @@ model CommerceOrder {
   expiresAt        DateTime? @map("expires_at")
   estimatedReadyAt DateTime? @map("estimated_ready_at")
 
-  paidAt               DateTime? @map("paid_at")
+  paidAt               DateTime?                    @map("paid_at")
   /// Quién confirmó el cobro en efectivo (null si fue un proveedor online).
-  paymentConfirmedById String?   @map("payment_confirmed_by_id")
-  refundedAt           DateTime? @map("refunded_at")
-  refundedById         String?   @map("refunded_by_id")
+  paymentConfirmedById String?                      @map("payment_confirmed_by_id")
+  refundedAt           DateTime?                    @map("refunded_at")
+  refundedById         String?                      @map("refunded_by_id")
   /// C5.1 — Importe ya devuelto en devoluciones PARCIALES (el flujo que lo
   /// escribe llega con C4.4/C6). Una devolución total se expresa con
   /// `paymentStatus` REFUND_PENDING/REFUNDED, no con esta columna.
-  refundedAmount       Decimal   @default(0) @map("refunded_amount") @db.Decimal(12, 2)
+  refundedAmount       Decimal                      @default(0) @map("refunded_amount") @db.Decimal(12, 2)
   /// C5.1 — Reglas de fidelización vigentes AL COMPLETAR (sellos activos,
   /// mínimo, Flikker Pass activo, programa). Cambiar la configuración después
   /// no altera pedidos ya completados. Null en pedidos anteriores.
-  loyaltySnapshot      Json?     @map("loyalty_snapshot")
+  loyaltySnapshot      Json?                        @map("loyalty_snapshot")
   /// C5.1/C5.2 — Cuándo quedó vinculado a una identidad verificada: al
   /// colocarlo con sesión de comprador, o al reclamarlo después (C5.4). El
   /// plazo de 30 días (O3) solo corre si se vinculó DESPUÉS de completarse.
-  buyerLinkedAt        DateTime? @map("buyer_linked_at")
+  buyerLinkedAt        DateTime?                    @map("buyer_linked_at")
+  /// C5.4 — Lo declarado al comprar, fijo desde la creación (un trigger lo
+  /// impide cambiar): SELF = "para mí", OTHER = "para otra persona". Null en
+  /// pedidos anteriores a C5.4 (identidad ambigua: no se reclaman solos).
+  orderedFor           String?                      @map("ordered_for")
+  /// C5.4 — Celular que el comprador declaró como SUYO (con SELF, el de
+  /// contacto; con OTHER, el opcional "tu celular"). El código del reclamo va
+  /// solo acá: nunca al contacto ni a un número que se escriba al reclamar.
+  purchaserPhoneE164   String?                      @map("purchaser_phone_e164")
+  claim                CommerceOrderClaim?
+  claimVerifications   FlikkerAccountVerification[]
 
   /// Código de una lista cerrada (ver order-state.ts).
   closeReason    String?             @map("close_reason")
@@ -5604,6 +5623,34 @@ model CommerceBuyerSession {
   @@index([flikkerAccountId])
   @@index([expiresAt])
   @@map("commerce_buyer_sessions")
+}
+
+/// C5.4 — Comprobante del reclamo de un pedido de invitado: una fila por
+/// pedido (UNIQUE), inmutable (trigger). Registra quién (cuenta, cliente),
+/// con qué celular verificado y cuándo. La acreditación vive aparte
+/// (`commerce_loyalty_credits`): vincular no es acreditar.
+model CommerceOrderClaim {
+  id               String   @id @default(uuid())
+  businessId       String   @map("business_id")
+  storeId          String   @map("store_id")
+  orderId          String   @unique @map("order_id")
+  flikkerAccountId String   @map("flikker_account_id")
+  customerId       String   @map("customer_id")
+  /// Celular verificado por el código (= `purchaser_phone_e164` del pedido).
+  phoneE164        String   @map("phone_e164")
+  /// Comprobante corto que se muestra a la persona (no da acceso a nada).
+  receipt          String   @unique
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  business       Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  store          CommerceStore  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  order          CommerceOrder  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  flikkerAccount FlikkerAccount @relation(fields: [flikkerAccountId], references: [id], onDelete: Cascade)
+  customer       Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+  @@index([flikkerAccountId])
+  @@map("commerce_order_claims")
 }
 
 /// C5.3 — "Continuar con Mi Flikker": código de autorización de un solo uso

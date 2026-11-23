@@ -10,6 +10,18 @@ function hashCode(code: string): string {
   return createHash('sha256').update(code).digest('hex');
 }
 
+/**
+ * Ámbito de un código. Exactamente uno: Mi Flikker (los dos null), login de
+ * una tienda (`storeId`) o reclamo de un pedido (`orderId`, C5.4). La
+ * verificación exige el ámbito EXACTO: un código nunca cruza de uno a otro
+ * (además, un CHECK en la base impide `store_id` y `order_id` juntos).
+ */
+interface Scope {
+  storeId: string | null;
+  orderId: string | null;
+}
+const CENTRAL: Scope = { storeId: null, orderId: null };
+
 export interface StartResult {
   code: string | null;
   sent: boolean;
@@ -29,7 +41,7 @@ export class FlikkerAccountVerificationsRepository {
 
   /** Código de Mi Flikker (host central). Nunca sirve en una tienda. */
   start(phoneE164: string, now: Date = new Date()): Promise<StartResult> {
-    return this.issue(phoneE164, null, now);
+    return this.issue(phoneE164, CENTRAL, now);
   }
 
   /**
@@ -38,7 +50,7 @@ export class FlikkerAccountVerificationsRepository {
    * un código pedido en una tienda nunca abre la sesión global.
    */
   verify(phoneE164: string, code: string, now: Date = new Date()) {
-    return this.verifyScoped(phoneE164, null, code, now);
+    return this.verifyScoped(phoneE164, CENTRAL, code, now);
   }
 
   // ── C5.2 — Login de comprador en una tienda ───────────────────────────────
@@ -53,7 +65,7 @@ export class FlikkerAccountVerificationsRepository {
     storeId: string,
     now: Date = new Date(),
   ): Promise<StartResult> {
-    return this.issue(phoneE164, storeId, now);
+    return this.issue(phoneE164, { storeId, orderId: null }, now);
   }
 
   /** Verifica un código pedido en ESA tienda. */
@@ -63,12 +75,52 @@ export class FlikkerAccountVerificationsRepository {
     code: string,
     now: Date = new Date(),
   ): Promise<boolean> {
-    return this.verifyScoped(phoneE164, storeId, code, now);
+    return this.verifyScoped(phoneE164, { storeId, orderId: null }, code, now);
+  }
+
+  // ── C5.4 — Reclamo de un pedido de invitado ───────────────────────────────
+
+  /** Código atado a UN pedido (el teléfono lo decide el servicio, nunca el navegador). */
+  startForOrder(
+    phoneE164: string,
+    orderId: string,
+    now: Date = new Date(),
+  ): Promise<StartResult> {
+    return this.issue(phoneE164, { storeId: null, orderId }, now);
+  }
+
+  verifyForOrder(
+    phoneE164: string,
+    orderId: string,
+    code: string,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    return this.verifyScoped(phoneE164, { storeId: null, orderId }, code, now);
+  }
+
+  /** Códigos pedidos para un pedido desde `since` (límite por pedido). */
+  countOrderStarts(orderId: string, since: Date) {
+    return this.prisma.flikkerAccountVerification.count({
+      where: { orderId, createdAt: { gte: since } },
+    });
+  }
+
+  /** ¿Hay un código vigente (sin usar, sin vencer, con intentos) para este pedido? */
+  async hasLiveOrderCode(orderId: string, now: Date = new Date()) {
+    const live = await this.prisma.flikkerAccountVerification.count({
+      where: {
+        orderId,
+        consumedAt: null,
+        expiresAt: { gt: now },
+        attempts: { lt: VERIFICATION_MAX_ATTEMPTS },
+      },
+    });
+    return live > 0;
   }
 
   private async issue(
     phoneE164: string,
-    storeId: string | null,
+    scope: Scope,
     now: Date,
   ): Promise<StartResult> {
     const cooldownStart = new Date(
@@ -84,7 +136,8 @@ export class FlikkerAccountVerificationsRepository {
     await this.prisma.flikkerAccountVerification.create({
       data: {
         phoneE164,
-        storeId,
+        storeId: scope.storeId,
+        orderId: scope.orderId,
         codeHash: hashCode(code),
         expiresAt: new Date(now.getTime() + VERIFICATION_TTL_MINUTES * 60_000),
       },
@@ -94,8 +147,8 @@ export class FlikkerAccountVerificationsRepository {
 
   /**
    * Único mecanismo de verificación (Mi Flikker y tiendas):
-   *  - solo el último código vigente de ESE ámbito (`store_id` exacto, o
-   *    `NULL` para Mi Flikker);
+   *  - solo el último código vigente de ESE ámbito (`store_id` y `order_id`
+   *    exactos; los dos `NULL` para Mi Flikker);
    *  - el intento se reserva ANTES de comparar, con una escritura condicional
    *    (`attempts < MAX`): N intentos en paralelo nunca superan el máximo;
    *  - comparación en tiempo constante;
@@ -105,13 +158,18 @@ export class FlikkerAccountVerificationsRepository {
    */
   private async verifyScoped(
     phoneE164: string,
-    storeId: string | null,
+    scope: Scope,
     code: string,
     now: Date,
   ): Promise<boolean> {
     if (!/^\d{6}$/.test(code)) return false;
     const record = await this.prisma.flikkerAccountVerification.findFirst({
-      where: { phoneE164, storeId, consumedAt: null },
+      where: {
+        phoneE164,
+        storeId: scope.storeId,
+        orderId: scope.orderId,
+        consumedAt: null,
+      },
       orderBy: { createdAt: 'desc' },
       select: { id: true, codeHash: true, expiresAt: true },
     });

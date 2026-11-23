@@ -557,10 +557,14 @@ export interface BuyerInput {
   name?: string | null;
   phone?: string | null;
   email?: string | null;
+  /** C5.4 — "Para mí" (SELF, por defecto) o "Para otra persona" (OTHER). */
+  orderedFor?: string | null;
+  /** C5.4 — Con OTHER: el celular PROPIO de quien compra (opcional). */
+  purchaserPhone?: string | null;
 }
 
 export interface BuyerFieldError {
-  field: 'name' | 'phone' | 'email';
+  field: 'name' | 'phone' | 'email' | 'purchaserPhone';
   message: string;
 }
 
@@ -568,6 +572,13 @@ export interface ValidBuyer {
   name: string;
   phoneE164: string;
   email: string | null;
+  orderedFor: 'SELF' | 'OTHER';
+  /**
+   * C5.4 — Celular que quien compra declaró como suyo: con SELF, el de
+   * contacto; con OTHER, el opcional (o null). Es el único al que puede ir el
+   * código para reclamar el pedido después.
+   */
+  purchaserPhoneE164: string | null;
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -623,10 +634,27 @@ export function validateBuyer(
   if (email && (email.length > 254 || !EMAIL.test(email))) {
     errors.push({ field: 'email', message: 'Revisá el email.' });
   }
+  const orderedFor = input.orderedFor === 'OTHER' ? 'OTHER' : 'SELF';
+  let purchaserPhoneE164: string | null = null;
+  if (orderedFor === 'OTHER' && (input.purchaserPhone ?? '').trim()) {
+    purchaserPhoneE164 = normalizeBuyerPhone(input.purchaserPhone ?? '');
+    if (!purchaserPhoneE164) {
+      errors.push({
+        field: 'purchaserPhone',
+        message: 'Revisá tu celular: por ejemplo, 099 123 456.',
+      });
+    }
+  }
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    value: { name, phoneE164: phone!, email: email || null },
+    value: {
+      name,
+      phoneE164: phone!,
+      email: email || null,
+      orderedFor,
+      purchaserPhoneE164: orderedFor === 'SELF' ? phone! : purchaserPhoneE164,
+    },
   };
 }
 
