@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, Phone, RefreshCw, Store, Truck } from "lucide-react";
 import type { BuyerRequestType, RequestReceipt, StorefrontLinks, TrackingView } from "../contract";
 import { trackApi } from "../contract";
+import ClaimBox from "./claim-box";
 import { formatMoney } from "../format";
 import { availableRequests, dateLabel, etaText, nextPollMs, REQUEST_STATUS, REQUEST_TEXT, timeLabel } from "./tracking-model";
 
@@ -364,6 +365,9 @@ export default function TrackingViewClient({
           {receipt.outOfTerm ? <p className="mt-1 text-[13px]">El plazo legal parece vencido; igual quedó registrada y la decide una persona del comercio.</p> : null}
         </section>
       ) : null}
+
+      {/* C5.4 — Solo en el host real de la tienda (no en la vista previa) y nunca para pedidos de prueba. */}
+      {links.buyerApi && !view.test ? <ClaimBox endpoint={endpoint} storeName={storeName ?? view.store.name} orderNumber={view.number} /> : null}
 
       {!closed ? (
         <Section title="Avance">

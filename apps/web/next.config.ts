@@ -21,7 +21,9 @@ const nextConfig: NextConfig = {
   // vuelta de Mi Flikker lleva el código de autorización (un uso, 60 s, PKCE)
   // y no tiene que quedar en ninguna terminal. En producción Next no registra
   // pedidos entrantes.
-  logging: { incomingRequests: { ignore: [/\/cuenta\/vuelta/] } },
+  // C5.4 — Lo mismo para el seguimiento: su URL ES la llave del pedido
+  // (`/pedido/{token}` y `/api/storefront/{sub}/orders/{token}/…`).
+  logging: { incomingRequests: { ignore: [/\/cuenta\/vuelta/, /\/pedido\/[A-Za-z0-9_-]{43}/, /\/orders\/[A-Za-z0-9_-]{43}/] } },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   experimental: { trustHostHeader: true } as any,
   // Entrada estable de "Mi Flikker" (https://flikker.site/mi) — acceso
