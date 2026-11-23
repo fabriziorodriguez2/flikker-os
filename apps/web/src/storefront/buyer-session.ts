@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { clientIp } from "./client-ip";
-import { CLIENT_IP_HEADER, proxyKeyHeaders } from "./data";
+import { CLIENT_IP_HEADER, proxyKeyHeaders, storeHostFromHeaders } from "./data";
 import { hostConfigFromEnv, isStoreSubdomain, resolveStoreHost } from "./host";
 import { STORE_AUTH_COOKIE, STORE_AUTH_PATH, STORE_SESSION_COOKIE, STORE_SESSION_TOKEN } from "./store-cookies";
 
@@ -28,6 +28,19 @@ export function storeHostMatches(req: NextRequest, subdomain: string): boolean {
   if (!isStoreSubdomain(subdomain)) return false;
   const host = resolveStoreHost(req.headers.get("host"), hostConfigFromEnv(process.env));
   return host.kind === "store" && host.subdomain === subdomain;
+}
+
+/**
+ * C5.3 — Igual que `storeHostMatches`, pero para rutas de la tienda que el
+ * proxy REESCRIBE (`/cuenta/*` → `/tienda/{sub}/cuenta/*`). Ahí el `Host`
+ * no sirve: en producción vale solo el marcador que pone el proxy
+ * (`x-flikker-storefront`, que borra si viene de afuera); en `next dev` la
+ * reescritura se reenvía con `Host: localhost` y el host real en
+ * `x-forwarded-host` (verificado), igual que el resto de la tienda.
+ */
+export function storeRouteHostMatches(req: NextRequest, subdomain: string, nodeEnv: string | undefined = process.env.NODE_ENV): boolean {
+  if (!isStoreSubdomain(subdomain)) return false;
+  return storeHostFromHeaders((name) => req.headers.get(name), subdomain, nodeEnv);
 }
 
 /**

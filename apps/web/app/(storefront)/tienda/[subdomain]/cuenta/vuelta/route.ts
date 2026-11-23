@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { callBuyerApi, clearAuthCookie, notFound, setBuyerCookie, storeHostMatches } from "@/src/storefront/buyer-session";
+import { callBuyerApi, clearAuthCookie, notFound, setBuyerCookie, storeRouteHostMatches } from "@/src/storefront/buyer-session";
 import { isB64Url43, parseAuthCookie, returnPath, sameSecret, type ReturnTarget } from "@/src/storefront/mi-flikker-connect";
 import { STORE_AUTH_COOKIE, STORE_SESSION_TOKEN } from "@/src/storefront/store-cookies";
 
@@ -27,7 +27,7 @@ function back(req: NextRequest, ret: ReturnTarget, outcome?: "cancelado" | "erro
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ subdomain: string }> }) {
   const { subdomain } = await params;
-  if (!storeHostMatches(req, subdomain)) return notFound();
+  if (!storeRouteHostMatches(req, subdomain)) return notFound();
   const ctx = parseAuthCookie(req.cookies.get(STORE_AUTH_COOKIE)?.value);
   const ret: ReturnTarget = ctx?.ret ?? "c";
   const q = req.nextUrl.searchParams;

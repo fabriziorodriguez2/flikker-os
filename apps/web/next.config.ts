@@ -47,8 +47,17 @@ const nextConfig: NextConfig = {
       // un iframe (clickjacking) ni cacheado; y la vuelta a la tienda, sin
       // caché ni Referer (lleva el código de un solo uso en la URL).
       {
+        // `same-origin` (no `no-referrer`): con `no-referrer` Chromium manda
+        // `Origin: null` en el POST del formulario y el chequeo CSRF lo
+        // rechaza; `same-origin` igual nunca manda la URL a otro origen.
         source: "/mi-flikker/conectar",
-        headers: [...privateHeaders, { key: "X-Frame-Options", value: "DENY" }, { key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
+        headers: [
+          { key: "Cache-Control", value: "private, no-store" },
+          { key: "Referrer-Policy", value: "same-origin" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        ],
       },
       { source: "/tienda/:subdomain/cuenta/:path*", headers: privateHeaders },
     ];

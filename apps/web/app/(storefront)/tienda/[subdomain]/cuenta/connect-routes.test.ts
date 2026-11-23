@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { GET as start } from "./conectar/route";
 import { GET as callback } from "./vuelta/route";
 import { pkceChallenge } from "@/src/storefront/mi-flikker-connect";
+import { storeRouteHostMatches } from "@/src/storefront/buyer-session";
 
 /**
  * C5.3 — Rutas de la tienda para "Continuar con Mi Flikker": inicio
@@ -16,8 +17,14 @@ const VERIFIER = "v".repeat(40) + "_-9";
 const CODE = "C".repeat(43);
 const TOKEN = "T".repeat(20) + "o_-" + "k".repeat(20);
 
-function req(path: string, init: { headers?: Record<string, string>; host?: string } = {}) {
-  return new NextRequest(`${STORE}${path}`, { headers: { host: init.host ?? "cafelaesquina.localhost:3100", ...init.headers } });
+/**
+ * Como llega al route handler DESPUÉS del proxy: con el marcador
+ * `x-flikker-storefront` (producción). `raw` = sin pasar por el proxy.
+ */
+function req(path: string, init: { headers?: Record<string, string>; host?: string; raw?: boolean } = {}) {
+  const headers: Record<string, string> = { host: init.host ?? "localhost:3100", ...init.headers };
+  if (!init.raw && !("x-flikker-storefront" in headers)) headers["x-flikker-storefront"] = "cafelaesquina";
+  return new NextRequest(`${STORE}${path}`, { headers });
 }
 const cookies = (res: Response) => res.headers.getSetCookie();
 const authCookie = (ret = "c") => `flk_store_auth=${STATE}.${VERIFIER}.${ret}`;
@@ -63,17 +70,39 @@ describe("C5.3 — /cuenta/conectar (inicio en la tienda)", () => {
     expect(a.split(";")[0]).toMatch(/\.h$/);
   });
 
-  it("fuera del host de la tienda (panel, otra tienda, X-Forwarded-Host falso): 404 y sin cookie", async () => {
+  it("producción: solo vale el marcador del proxy; sin él, con el de otra tienda o con X-Forwarded-Host falso, no es la tienda", () => {
+    const sub = "cafelaesquina";
+    expect(storeRouteHostMatches(req("/cuenta/conectar"), sub, "production")).toBe(true);
+    for (const r of [
+      req("/cuenta/conectar", { raw: true }),
+      req("/cuenta/conectar", { raw: true, host: "cafelaesquina.flikker.uy" }),
+      req("/cuenta/conectar", { headers: { "x-flikker-storefront": "otratienda" } }),
+      req("/cuenta/conectar", { raw: true, headers: { "x-forwarded-host": "cafelaesquina.flikker.uy" } }),
+    ]) {
+      expect(storeRouteHostMatches(r, sub, "production")).toBe(false);
+    }
+    expect(storeRouteHostMatches(req("/cuenta/conectar"), "admin", "production")).toBe(false);
+  });
+
+  it("fuera del host de la tienda (sin marcador ni host reenviado, marcador o host de otra tienda): 404 y sin cookie", async () => {
     process.env.MI_FLIKKER_ORIGIN = "http://localhost:3100";
     for (const r of [
-      req("/cuenta/conectar", { host: "localhost:3100" }),
-      req("/cuenta/conectar", { host: "otratienda.localhost:3100" }),
-      req("/cuenta/conectar", { host: "localhost:3100", headers: { "x-forwarded-host": "cafelaesquina.localhost:3100" } }),
+      req("/cuenta/conectar", { raw: true }),
+      req("/cuenta/conectar", { headers: { "x-flikker-storefront": "otratienda" } }),
+      req("/cuenta/conectar", { raw: true, headers: { "x-forwarded-host": "otratienda.localhost:3100" } }),
     ]) {
       const res = await start(r, params);
       expect(res.status).toBe(404);
       expect(cookies(res)).toEqual([]);
     }
+  });
+
+  it("en next dev: la reescritura llega con Host localhost y el host real en x-forwarded-host (verificado en local)", async () => {
+    process.env.MI_FLIKKER_ORIGIN = "http://localhost:3100";
+    const res = await start(req("/cuenta/conectar", { raw: true, headers: { "x-forwarded-host": "cafelaesquina.localhost:3100" } }), params);
+    expect(res.status).toBe(303);
+    const other = await start(req("/cuenta/conectar", { raw: true, headers: { "x-forwarded-host": "otratienda.localhost:3100" } }), params);
+    expect(other.status).toBe(404);
   });
 
   it("sin host central configurado o con uno inseguro: no arranca y avisa en la tienda", async () => {
@@ -163,11 +192,11 @@ describe("C5.3 — /cuenta/vuelta (canje en el servidor de la tienda)", () => {
     expect(res.headers.get("location")).toBe("/checkout?miflikker=error");
   });
 
-  it("fuera del host de la tienda (panel, otra tienda, X-Forwarded-Host falso): 404 sin canjear", async () => {
+  it("fuera del host de la tienda (sin marcador, marcador u host reenviado de otra tienda): 404 sin canjear", async () => {
     for (const r of [
-      req(`/cuenta/vuelta?code=${CODE}&state=${STATE}`, { host: "localhost:3100", headers: { cookie: authCookie() } }),
-      req(`/cuenta/vuelta?code=${CODE}&state=${STATE}`, { host: "otratienda.localhost:3100", headers: { cookie: authCookie() } }),
-      req(`/cuenta/vuelta?code=${CODE}&state=${STATE}`, { host: "localhost:3100", headers: { cookie: authCookie(), "x-forwarded-host": "cafelaesquina.localhost:3100" } }),
+      req(`/cuenta/vuelta?code=${CODE}&state=${STATE}`, { raw: true, headers: { cookie: authCookie() } }),
+      req(`/cuenta/vuelta?code=${CODE}&state=${STATE}`, { headers: { cookie: authCookie(), "x-flikker-storefront": "otratienda" } }),
+      req(`/cuenta/vuelta?code=${CODE}&state=${STATE}`, { raw: true, headers: { cookie: authCookie(), "x-forwarded-host": "otratienda.localhost:3100" } }),
     ]) {
       expect((await callback(r, params)).status).toBe(404);
     }

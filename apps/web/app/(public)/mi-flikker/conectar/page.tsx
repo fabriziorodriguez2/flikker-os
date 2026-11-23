@@ -9,7 +9,7 @@ const API_URL = process.env.API_URL ?? "http://localhost:3000";
 export const metadata: Metadata = {
   title: "Conectar con una tienda · Mi Flikker",
   robots: { index: false, follow: false },
-  referrer: "no-referrer",
+  referrer: "same-origin",
 };
 export const dynamic = "force-dynamic";
 

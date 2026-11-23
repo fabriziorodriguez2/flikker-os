@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { notFound, setAuthCookie, storeHostMatches } from "@/src/storefront/buyer-session";
+import { notFound, setAuthCookie, storeRouteHostMatches } from "@/src/storefront/buyer-session";
 import { AUTH_COOKIE_MAX_AGE, centralOrigin, newAuthContext, returnPath, returnTargetFrom } from "@/src/storefront/mi-flikker-connect";
 
 const NO_STORE = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
@@ -15,7 +15,7 @@ const NO_STORE = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ subdomain: string }> }) {
   const { subdomain } = await params;
-  if (!storeHostMatches(req, subdomain)) return notFound();
+  if (!storeRouteHostMatches(req, subdomain)) return notFound();
   const ret = returnTargetFrom(req.nextUrl.searchParams.get("volver"));
   const central = centralOrigin();
   if (!central) {
