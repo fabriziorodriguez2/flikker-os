@@ -98,11 +98,12 @@ function forwardHeaders(request: NextRequest, cookieOverride?: string) {
  *  - Todo lo que no es de la tienda (panel, login, /api del panel) queda en
  *    404, porque se reescribe dentro de `/tienda/{sub}`.
  *  - Cookies hacia adentro: SOLO la sesión de comprador de la tienda
- *    (C5.2, `filterStoreCookies`). Nunca la del panel, Mi Flikker o check-in.
+ *    (C5.2) y, en `/cuenta/*`, el contexto de "Continuar con Mi Flikker"
+ *    (C5.3) — ver `filterStoreCookies`. Nunca la del panel, Mi Flikker o check-in.
  */
 function storefrontResponse(request: NextRequest, subdomain: string) {
   const headers = new Headers(request.headers);
-  const storeCookies = filterStoreCookies(request.headers.get('cookie'));
+  const storeCookies = filterStoreCookies(request.headers.get('cookie'), request.nextUrl.pathname);
   headers.delete('cookie');
   if (storeCookies) headers.set('cookie', storeCookies);
   headers.delete(STORE_HOST_HEADER);

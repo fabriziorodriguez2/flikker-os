@@ -66,6 +66,56 @@ describe("proxy — tiendas por subdominio (C2.4)", () => {
     }
   });
 
+  // C5.3 — `flk_store_auth` (state + code_verifier del flujo "Continuar con
+  // Mi Flikker"): solo en /cuenta/*, con su formato exacto y una sola vez.
+  const AUTH = `${"S".repeat(43)}.${"v".repeat(40)}_-9.c`;
+  it("C5.3: flk_store_auth pasa SOLO en /cuenta/* (junto con la sesión), nunca en el resto de la tienda", async () => {
+    const cookie = `flk_store_auth=${AUTH}; flk_store_session=${TOKEN}; flk_account=${TOKEN}`;
+    const back = await proxy(req("http://cafelaesquina.localhost:3100/cuenta/vuelta?code=x&state=y", { cookie }));
+    expect(rewrittenTo(back)).toBe("/tienda/cafelaesquina/cuenta/vuelta?code=x&state=y");
+    expect(forwarded(back, "cookie")).toBe(`flk_store_session=${TOKEN}; flk_store_auth=${AUTH}`);
+    const start = await proxy(req("http://cafelaesquina.localhost:3100/cuenta/conectar", { cookie: `flk_store_auth=${AUTH}` }));
+    expect(forwarded(start, "cookie")).toBe(`flk_store_auth=${AUTH}`);
+    for (const path of ["/", "/checkout", "/cuentas/vuelta", "/api/storefront/cafelaesquina/buyer/session", "/p/cuenta"]) {
+      const res = await proxy(req(`http://cafelaesquina.localhost:3100${path}`, { cookie }));
+      expect([path, forwarded(res, "cookie")]).toEqual([path, `flk_store_session=${TOKEN}`]);
+    }
+  });
+
+  it("C5.3: flk_store_auth manipulada, duplicada, enorme o con mayúsculas: no pasa (la sesión válida sí)", async () => {
+    for (const bad of [
+      "flk_store_auth=corta",
+      `flk_store_auth=${AUTH}x`,
+      `flk_store_auth=${AUTH.replace(".c", ".")}`,
+      `flk_store_auth=${AUTH.replace(".c", ".zz")}`,
+      `flk_store_auth=${AUTH.replace(/\./g, "-")}`,
+      `flk_store_auth=${AUTH}; flk_store_auth=${AUTH}`,
+      `flk_store_auth=${"A".repeat(6000)}`,
+      `FLK_STORE_AUTH=${AUTH}`,
+      ` flk_store_auth = ${AUTH}`,
+      `flk_store_auth=${AUTH};flk_store_auth=${"T".repeat(43)}.${"v".repeat(43)}.h`,
+    ]) {
+      const res = await proxy(req("http://cafelaesquina.localhost:3100/cuenta/vuelta", { cookie: `${bad}; flk_store_session=${TOKEN}` }));
+      expect([bad, forwarded(res, "cookie")]).toEqual([bad, `flk_store_session=${TOKEN}`]);
+    }
+  });
+
+  it("C5.3: un host de tienda nunca recibe flk_account ni el panel, tampoco en /cuenta/*; el host central no se toca", async () => {
+    const res = await proxy(
+      req("http://cafelaesquina.localhost:3100/cuenta/conectar", {
+        cookie: `flk_account=${TOKEN}; flikker_session=%7B%22accessToken%22%3A%22x%22%7D; flk_cs=${TOKEN}`,
+      }),
+    );
+    expect(forwarded(res, "cookie")).toBeNull();
+    const centralHost = await proxy(req("http://localhost:3100/mi-flikker/conectar?tienda=cafe", { cookie: `flk_account=${TOKEN}` }));
+    expect(rewrittenTo(centralHost)).toBeNull();
+    // Un subdominio reservado o inválido nunca llega a /cuenta/*.
+    for (const host of ["http://cuenta.localhost:3100/cuenta/vuelta", "http://a.b.localhost:3100/cuenta/vuelta"]) {
+      const r = await proxy(req(host, { cookie: `flk_store_auth=${AUTH}` }));
+      expect(r.status).toBe(404);
+    }
+  });
+
   it("C5.2: el panel (host central) sigue recibiendo sus cookies y nunca depende de la de comprador", async () => {
     const res = await proxy(
       req("http://localhost:3100/mi-flikker", { cookie: `flk_account=${TOKEN}; flk_store_session=${TOKEN}` }),
