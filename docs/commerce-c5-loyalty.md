@@ -772,3 +772,123 @@ Reglas que se mantienen:
 - reutilizar `BuyerAuthService` para emitir la sesión de tienda a partir de la cuenta de la sesión global, sin OTP;
 - la vuelta, con un route handler del servidor en la tienda (patrón de C4.1); el código no debe aparecer en el HTML;
 - el envío real de OTP sigue bloqueante para producción; C5.3 no lo necesita para quien ya tiene sesión en Mi Flikker.
+
+---
+
+## 19. C5.3 — Implementado: "Continuar con Mi Flikker"
+
+Una persona con sesión abierta en Mi Flikker entra a una tienda, toca "Continuar con Mi Flikker", confirma en el host central y vuelve a la tienda identificada, sin volver a ingresar un código. Antes se cerraron los tres pendientes de calidad de C5.2 (§19.8).
+
+### 19.1 Flujo
+
+1. **Tienda** (`GET /cuenta/conectar`, route handler del servidor de la tienda):
+   - genera `state` y `code_verifier` (32 bytes cada uno) y el `code_challenge` S256;
+   - guarda `state.verifier.destino` en `flk_store_auth`: host-only, `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS, `Path=/cuenta`, 10 minutos;
+   - redirige (303) a `MI_FLIKKER_ORIGIN/mi-flikker/conectar?tienda&state&code_challenge&code_challenge_method=S256`. El verificador nunca viaja en la URL.
+2. **Host central** (`/mi-flikker/conectar`):
+   - sin sesión: el ingreso existente de Mi Flikker, y después vuelve a la misma pantalla;
+   - con sesión: el comercio, la identidad enmascarada (`Ana · +598 9•• ••• 988`), qué podrá hacer la tienda y que no suscribe a promociones; "Continuar en {tienda}" o "Cancelar";
+   - la pantalla no se puede embeber (`X-Frame-Options: DENY`, `frame-ancestors 'none'`) y no se cachea.
+3. **Decisión** (`POST /api/mi-flikker/conectar`, servidor central):
+   - CSRF por `Origin` igual al host y `Sec-Fetch-Site`;
+   - la API emite el código y **deriva** la vuelta (`https://{sub}.{COMMERCE_STORE_DOMAIN}/cuenta/vuelta`);
+   - la web vuelve a validarla (solo `/cuenta/vuelta` de esa tienda, sin query, sin puerto en producción) y redirige 303 con `code` y `state`. El código solo existe en ese `Location`;
+   - cancelar vuelve con `error=access_denied` y sin código.
+4. **Tienda** (`GET /cuenta/vuelta`):
+   - valida `state` contra la cookie (tiempo constante) y recupera el verificador;
+   - canjea código + verificador en la API, que verifica PKCE, la tienda y el consumo único;
+   - emite `flk_store_session`, borra siempre `flk_store_auth` (también si falla) y redirige a `/checkout` o `/`, sin parámetros de autorización;
+   - las fallas solo agregan un aviso: `?miflikker=cancelado|error|no-disponible`.
+
+### 19.2 Código de autorización (`commerce_buyer_auth_codes`)
+
+- 32 bytes aleatorios; en la base solo el SHA-256; vida de 60 s (CHECK en la base).
+- Atado a la cuenta, la tienda, el negocio y el `code_challenge`.
+- **Canje:** primero se consume con una escritura condicional (no consumido, no vencido); recién después se comparan la tienda y el PKCE. Un verificador equivocado o una tienda distinta queman el código, así que no hay fuerza bruta sobre el verificador. Todas las fallas responden igual: `400 INVALID_GRANT`.
+- **Límites:** 20 códigos por cuenta cada 10 minutos (429); por IP, 20 autorizaciones y 20 canjes cada 10 minutos.
+- La URL de vuelta nunca viene del navegador. Los DTO rechazan campos extra: un `redirectUri` da 400.
+- Autorizar no toca `CustomerConsentEvent`: no hay consentimiento promocional automático.
+
+### 19.3 Sesión de la tienda
+
+- **Un solo camino:** `BuyerAuthService.issueSession` sirve al OTP de la tienda (C5.2) y a C5.3. Emite una `CommerceBuyerSession` de esa tienda y nunca otra `FlikkerAccountSession`.
+- **Métodos:** `GET /buyer/session` informa `methods` (`otp`, `connect`). La tienda muestra "Continuar con Mi Flikker" solo si la API lo habilita **y** el servidor tiene `MI_FLIKKER_ORIGIN`.
+- **Aislamiento:** una sesión de la tienda A no identifica en la B. La API compara `store_id` en cada operación.
+
+### 19.4 Proxy
+
+`filterStoreCookies(header, pathname)` deja pasar:
+- `flk_store_session`, en toda la tienda;
+- `flk_store_auth`, **solo** en `/cuenta/*`, con el formato exacto `43.43.[ch]` y una sola vez.
+
+Todo lo demás (`flk_account`, panel, `flk_cs`) se sigue borrando. Los tests del proxy se escribieron antes del cambio.
+
+**Rutas reescritas.** `/cuenta/*` se reescribe a `/tienda/{sub}/cuenta/*`, y ahí el `Host` no sirve:
+- en producción vale solo el marcador del proxy (`x-flikker-storefront`, que el proxy borra si viene de afuera);
+- en `next dev` la reescritura llega con `Host: localhost` y el host real en `x-forwarded-host` (verificado en local), igual que el resto de la tienda.
+
+### 19.5 Tiendas conectadas (Mi Flikker → Cuenta)
+
+- Cada fila muestra el comercio, la fecha de conexión, la última actividad y el estado (`Conectada`, `Venció`, `Desconectada`). Incluye las sesiones por código de C5.2.
+- "Desconectar" (una) y "Desconectar todas" revocan en el servidor (`revoke_reason = ACCOUNT`): la tienda deja de reconocer a la persona aunque su cookie siga en el otro dominio.
+- Otra cuenta no puede revocar sesiones ajenas: responde 404.
+- Cerrar la sesión de Mi Flikker no desconecta las tiendas.
+
+### 19.6 Logs y navegador
+
+- El código nunca va al HTML, a JSON para el frontend, a analítica ni a logs propios.
+- `next dev` registra las URLs con su query, así que `logging.incomingRequests.ignore` excluye `/cuenta/vuelta`. Verificado: cero apariciones en los logs de la web y de la API durante el recorrido. En producción Next no registra los pedidos entrantes.
+- **Límite conocido:** que el `code` viaje en una URL de redirección es inherente al flujo. Lo protegen el uso único, los 60 s y el PKCE; además, la vuelta responde con `Referrer-Policy: no-referrer` y sin caché.
+- **`Referrer-Policy` del consentimiento:** la pantalla usa `same-origin` en lugar de `no-referrer`. Con `no-referrer`, Chromium manda `Origin: null` en el POST del formulario y el chequeo CSRF lo rechaza. Se encontró en el recorrido.
+
+### 19.7 Variables nuevas
+
+| Variable | Dónde | Valor |
+|---|---|---|
+| `MI_FLIKKER_ORIGIN` | Web | Origen del host central (`https://…`; `http://localhost:*` solo en desarrollo). Sin ella, el botón no aparece |
+| `COMMERCE_STORE_DEV_ORIGIN_PORT` | API | Solo fuera de producción: arma `http://{sub}.localhost:{port}/cuenta/vuelta` |
+
+### 19.8 Pendientes de calidad cerrados antes de C5.3
+
+1. **OTP de Mi Flikker endurecido.** `verify` ahora usa el mismo mecanismo que la tienda (`verifyScoped`):
+   - reserva el intento antes de comparar;
+   - compara en tiempo constante;
+   - consume el código de forma condicional;
+   - exige 6 dígitos y `store_id IS NULL`.
+
+   Con el código anterior fallaban 4 de los 10 tests nuevos: 12 intentos en paralelo superaban el máximo y dos confirmaciones correctas emitían dos sesiones. El login no cambia para quien lo usa.
+
+2. **El 404 de la primera compra de C5.2.**
+   - **Lo que muestra el log:** el `quote` 404 posterior fue una consecuencia. El script no se detuvo ante la falla, su `finally` despublicó la tienda y recién entonces la página recotizó.
+   - **Lo que sigue sin determinar:** la causa del `place` 404. La API no registró "Pedido creado" y el cuerpo de la respuesta no se guardó.
+   - **Por qué se borró un pedido:** la primera versión del script esperaba un encabezado `/pedido/i`, que también coincidía con "Tu pedido" del resumen. Por eso tomó "el último pedido" y lo borró.
+   - **Instrumentación:** `checkout/place` y `checkout/quote` reenvían un `x-request-id` generado en el servidor y devuelven el de la API. El recorrido registra método, ruta sin query, estado, id de correlación, si el 404 vino de la API o de la ruta de la web, estado de la tienda y sesiones activas. No registra OTP, cookies, tokens ni datos personales.
+   - **Reproducción:** en cuatro corridas en frío de C5.3 no se repitió; todas las compras dieron 201.
+   - **Guard** (`e2e/commerce/guard.cjs`, con tests):
+     - solo usa bases listadas en `E2E_ALLOWED_DBS` dentro del contenedor local;
+     - rechaza `NODE_ENV=production` y una `DATABASE_URL` remota;
+     - toma un lock por base;
+     - borra solo los ids registrados por la propia corrida;
+     - los pasos críticos detienen la corrida;
+     - la limpieza corre también si el proceso se cae (`onAbort`).
+   - El pedido demo borrado en C5.2 no se recreó.
+
+3. **Contraste durante la recotización.** El resumen y el total ya no bajan la opacidad mientras se recalcula. Un aviso aparte, "Actualizando precios…" con `role="status"`, indica la carga. axe con la carga activa: 0 violaciones en escritorio y en celular.
+
+### 19.9 Pruebas
+
+- **API:** `buyer-connect.integration.spec.ts` (16 tests, contra Postgres) y `flikker-account-verifications.integration.spec.ts` (10).
+- **Web:** proxy (3 nuevos), rutas de la tienda (11), ruta central y tiendas conectadas (10), componentes (6) y sesión de la tienda (2).
+- **Recorrido de dos dominios** (`e2e/commerce/walkthrough-c53.cjs`), sobre `localhost:3100` y `cafelaesquina.localhost:3100`, sin DNS:
+  - conexión, consentimiento, vuelta limpia, compra vinculada y sello;
+  - tiendas conectadas y revocación;
+  - cancelación, `state` manipulado, persona sin sesión central y compra como invitado;
+  - celular y axe.
+
+### 19.10 Para C5.4 (reclamo de compras de invitado)
+
+- **Verificación:** reutilizar `verifyScoped` con un ámbito nuevo (el pedido) o una tabla `commerce_order_claims`. El código va **solo al celular del pedido** (§3.4).
+- **Vínculo y sello:** vincular con la condición `WHERE customer_id IS NULL` y acreditar tarde con C5.1. La ventana de 30 días ya se mide desde `buyer_linked_at` (§16.4.1).
+- **Dónde vive:** en el seguimiento (`/pedido/{token}`), que ya es privado. Hay que sumar el límite por IP y por pedido.
+- **Bloqueante:** el envío real de OTP, porque el reclamo manda un código al celular del pedido. Hasta validar el proveedor, solo en modo simulado.
+- **Decisión abierta:** si quien ya tiene sesión de tienda (C5.2/C5.3) puede reclamar sin código cuando el celular verificado de su cuenta es el del pedido. El contacto de un regalo no es el comprador (§3.4.5).

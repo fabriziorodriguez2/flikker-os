@@ -2,7 +2,7 @@
 
 Estado al cierre de C3.5 (2026-11-17), rama local `commerce/c1` (sin push ni merge). Diseño técnico: [commerce-c3-design.md](commerce-c3-design.md), §15 para C3.5.
 
-## 0. Roadmap (actualizado 2026-11-22)
+## 0. Roadmap (actualizado 2026-11-23)
 
 **Mercado Pago queda aplazado hasta terminar las demás funcionalidades.**
 - Se conservan C4.0 (contrato de cobro y firma de avisos) y C4.1 (vinculación de cuentas con proveedor simulado). Están hechos y sin cambios.
@@ -10,7 +10,7 @@ Estado al cierre de C3.5 (2026-11-17), rama local `commerce/c1` (sin push ni mer
 
 | Orden | Fase | Estado |
 |---|---|---|
-| 1 | **C5** — Commerce + Mi Flikker + fidelización | C5.1 (sellos) y C5.2 (login de comprador por OTP, simulado) hechos. Siguiente: C5.3. [commerce-c5-loyalty.md](commerce-c5-loyalty.md) |
+| 1 | **C5** — Commerce + Mi Flikker + fidelización | C5.1 (sellos), C5.2 (login de comprador por OTP, simulado) y C5.3 ("Continuar con Mi Flikker") hechos. Siguiente: C5.4. [commerce-c5-loyalty.md](commerce-c5-loyalty.md) |
 | 2 | **C6** — Descuentos, promociones y canjes de recompensas en compras online | Pendiente |
 | 3 | **C7** — Analytics y métricas comerciales | Pendiente |
 | 4 | **C8** — Commerce + Intelligence y Autopilot | Pendiente |
@@ -103,6 +103,7 @@ Sin esto **no** se activan compras públicas.
 | B8 | **Piloto e2e en staging** con un comercio real | Ningún recorrido real todavía |
 | B9 | **Monitoreo y alertas** del motor y procedimiento de guardia (§15.7 del diseño) | Un outbox trabado no avisa solo |
 | B10 | **Política de devoluciones operativa**: cómo devuelve el comercio el dinero de un pago online (manual en MP o por API en C4) y quién lo controla | Hoy la devolución se registra a mano |
+| B11 | **Configuración de C5.3**: `MI_FLIKKER_ORIGIN` (web, https del host central) y `COMMERCE_STORE_DOMAIN` (API). Sin `MI_FLIKKER_ORIGIN`, "Continuar con Mi Flikker" no aparece | La vuelta y el host central se derivan de la configuración del servidor |
 
 ### Mejoras posteriores (no bloquean)
 
@@ -138,6 +139,7 @@ Sin esto **no** se activan compras públicas.
 | `20261222090000_commerce_loyalty` | Aditiva: `commerce_loyalty_credits` (estado por pedido) y `commerce_loyalty_entries` (movimientos, append-only con trigger), configuración de sellos en `commerce_stores`, `refunded_amount` en `commerce_orders`; CHECKs e índice parcial |
 | `20261223090000_commerce_loyalty_integrity` | Aditiva: `loyalty_snapshot` y `buyer_linked_at` en `commerce_orders`, `unlock_evaluated_at` en créditos; índice de desbloqueos pendientes; CHECK `0 ≤ refunded_amount ≤ total` |
 | `20261223100000_commerce_buyer_sessions` | Aditiva: `commerce_buyer_sessions` (sesión de comprador por tienda, solo hash del token), `store_id` en `flikker_account_verifications`; CHECK de forma |
+| `20261224090000_commerce_buyer_auth_codes` | Aditiva: `commerce_buyer_auth_codes` (código de autorización de "Continuar con Mi Flikker": solo hash, `code_challenge` PKCE, un uso); CHECK de forma y vida máxima de 60 s |
 
 Aplicadas solo en las bases locales `flikker_ci_c2` y `flikker_e2e_demo`.
 
