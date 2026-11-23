@@ -44,7 +44,7 @@ const CART: CartState = {
 
 const FORM: CheckoutForm = {
   ...EMPTY_FORM,
-  buyer: { name: "Ana Pérez", phone: "099 123 456", email: "" },
+  buyer: { ...EMPTY_FORM.buyer, name: "Ana Pérez", phone: "099 123 456" },
 };
 
 function quote(patch: Partial<CheckoutQuote> = {}): CheckoutQuote {
@@ -178,6 +178,24 @@ describe("checkout — datos del comprador", () => {
   });
 });
 
+describe("C5.4 — para quién es el pedido", () => {
+  it("por defecto 'para mí'; el celular propio solo viaja con 'para otra persona'", () => {
+    expect(EMPTY_FORM.buyer.orderedFor).toBe("SELF");
+    const self = checkoutPayload(CART, { ...FORM, buyer: { ...FORM.buyer, purchaserPhone: "098 000 000" } }, 2).buyer;
+    expect(self).toEqual({ name: "Ana Pérez", phone: "099 123 456", orderedFor: "SELF" });
+    const gift = checkoutPayload(CART, { ...FORM, buyer: { ...FORM.buyer, orderedFor: "OTHER", purchaserPhone: " 098 765 432 " } }, 2).buyer;
+    expect(gift).toEqual({ name: "Ana Pérez", phone: "099 123 456", orderedFor: "OTHER", purchaserPhone: "098 765 432" });
+    const anon = checkoutPayload(CART, { ...FORM, buyer: { ...FORM.buyer, orderedFor: "OTHER" } }, 2).buyer;
+    expect(anon).not.toHaveProperty("purchaserPhone");
+  });
+
+  it("el celular propio es opcional, pero si se escribe tiene que ser válido", () => {
+    expect(validateBuyer({ ...FORM.buyer, orderedFor: "OTHER" })).toEqual({});
+    expect(validateBuyer({ ...FORM.buyer, orderedFor: "OTHER", purchaserPhone: "12" })).toEqual({ purchaserPhone: "Revisá tu celular: por ejemplo, 099 123 456." });
+    expect(validateBuyer({ ...FORM.buyer, orderedFor: "SELF", purchaserPhone: "12" })).toEqual({});
+  });
+});
+
 describe("checkout — lo que se manda a la API", () => {
   it("solo elecciones y contacto: nunca precios, tarifas, barrio ni totales", () => {
     const form: CheckoutForm = {
@@ -204,7 +222,7 @@ describe("checkout — lo que se manda a la API", () => {
 
   it("los datos personales viajan recién después del primer paso", () => {
     expect(checkoutPayload(CART, FORM, 1).buyer).toBeNull();
-    expect(checkoutPayload(CART, FORM, 2).buyer).toEqual({ name: "Ana Pérez", phone: "099 123 456" });
+    expect(checkoutPayload(CART, FORM, 2).buyer).toEqual({ name: "Ana Pérez", phone: "099 123 456", orderedFor: "SELF" });
   });
 
   it("promociones: desmarcadas por defecto y la de email solo si dio un email", () => {

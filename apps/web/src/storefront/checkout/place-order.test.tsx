@@ -13,7 +13,7 @@ jest.mock("next/navigation", () => ({
 }));
 jest.mock("next/dynamic", () => () => () => null);
 
-const FORM: CheckoutForm = { ...EMPTY_FORM, buyer: { name: "Ana Pérez", phone: "099 123 456", email: "" } };
+const FORM: CheckoutForm = { ...EMPTY_FORM, buyer: { ...EMPTY_FORM.buyer, name: "Ana Pérez", phone: "099 123 456" } };
 
 function quote(patch: Partial<CheckoutQuote> = {}): CheckoutQuote {
   return {

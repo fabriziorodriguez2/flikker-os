@@ -25,8 +25,16 @@ export interface DeliveryPoint {
   needsConfirmation: boolean;
 }
 
+/**
+ * C5.4 — Para quién es el pedido. "Para mí": el celular de contacto es el de
+ * quien compra. "Para otra persona": nombre y celular son de quien recibe o
+ * retira, y quien compra puede dejar su propio celular (opcional) para sumar
+ * la compra a Mi Flikker después.
+ */
+export type OrderedFor = "SELF" | "OTHER";
+
 export interface CheckoutForm {
-  buyer: { name: string; phone: string; email: string };
+  buyer: { name: string; phone: string; email: string; orderedFor: OrderedFor; purchaserPhone: string };
   fulfillment: FulfillmentMode | null;
   point: DeliveryPoint | null;
   apartment: string;
@@ -37,7 +45,7 @@ export interface CheckoutForm {
 }
 
 export const EMPTY_FORM: CheckoutForm = {
-  buyer: { name: "", phone: "", email: "" },
+  buyer: { name: "", phone: "", email: "", orderedFor: "SELF", purchaserPhone: "" },
   fulfillment: null,
   point: null,
   apartment: "",
@@ -90,7 +98,7 @@ export function generalBlockers(quote: CheckoutQuote | null): CheckoutNotice[] {
 
 // ── Validación en el navegador (espejo de la API; manda la API) ──
 
-export type BuyerErrors = Partial<Record<"name" | "phone" | "email", string>>;
+export type BuyerErrors = Partial<Record<"name" | "phone" | "email" | "purchaserPhone", string>>;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -113,6 +121,9 @@ export function validateBuyer(buyer: CheckoutForm["buyer"]): BuyerErrors {
   else if (!normalizePhone(buyer.phone)) errors.phone = "Revisá el número: por ejemplo, 099 123 456.";
   const email = buyer.email.trim();
   if (email && (email.length > 254 || !EMAIL.test(email))) errors.email = "Revisá el email.";
+  if (buyer.orderedFor === "OTHER" && buyer.purchaserPhone.trim() && !normalizePhone(buyer.purchaserPhone)) {
+    errors.purchaserPhone = "Revisá tu celular: por ejemplo, 099 123 456.";
+  }
   return errors;
 }
 
@@ -127,6 +138,8 @@ export function checkoutPayload(state: CartState, form: CheckoutForm, upTo: Step
     name: form.buyer.name.trim(),
     phone: form.buyer.phone.trim(),
     ...(form.buyer.email.trim() ? { email: form.buyer.email.trim() } : {}),
+    orderedFor: form.buyer.orderedFor,
+    ...(form.buyer.orderedFor === "OTHER" && form.buyer.purchaserPhone.trim() ? { purchaserPhone: form.buyer.purchaserPhone.trim() } : {}),
   };
   const delivery =
     form.fulfillment === "DELIVERY" && form.point

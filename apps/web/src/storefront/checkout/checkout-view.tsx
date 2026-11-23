@@ -161,6 +161,48 @@ function QuoteUpdating({ busy, className = "" }: { busy: boolean; className?: st
   );
 }
 
+/**
+ * C5.4 — ¿Para quién es el pedido? Queda guardado con el pedido y no se puede
+ * cambiar después: decide a qué celular se manda el código si más adelante
+ * alguien quiere sumar la compra a Mi Flikker.
+ */
+export function OrderedForChoice({ value, onChange }: { value: "SELF" | "OTHER"; onChange: (v: "SELF" | "OTHER") => void }) {
+  const id = useId();
+  const options = [
+    { v: "SELF" as const, label: "Para mí", hint: "Los datos de contacto son tuyos." },
+    { v: "OTHER" as const, label: "Para otra persona", hint: "Un regalo, o lo recibe o retira alguien más." },
+  ];
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-1 text-[14px] font-semibold">¿Para quién es el pedido?</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {options.map((o) => (
+          <label
+            key={o.v}
+            htmlFor={`${id}-${o.v}`}
+            className={`flex cursor-pointer items-start gap-2.5 rounded-[14px] p-3 ring-1 transition ${
+              value === o.v ? "bg-[var(--sf-accent)]/[0.06] ring-2 ring-[var(--sf-accent)]" : "ring-black/15 hover:ring-black/30"
+            }`}
+          >
+            <input
+              id={`${id}-${o.v}`}
+              type="radio"
+              name={`${id}-ordered-for`}
+              className="mt-1 h-4 w-4 shrink-0 accent-[var(--sf-accent)]"
+              checked={value === o.v}
+              onChange={() => onChange(o.v)}
+            />
+            <span className="grid gap-0.5">
+              <span className="text-[14px] font-semibold">{o.label}</span>
+              <span className="text-[12.5px] text-[#5e574f]">{o.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function Summary({ quote, currency, busy, links }: { quote: CheckoutQuote | null; currency: string; busy: boolean; links: StorefrontLinks }) {
   const cart = useCart();
   const lines = quote?.cart.lines ?? [];
@@ -468,12 +510,16 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                 ) : null}
                 <p className="text-[14px] text-[#5e574f]">
                   {buyerSession.state.status === "identified"
-                    ? "Datos de contacto de este pedido: podés cambiarlos (por ejemplo, si lo retira otra persona)."
+                    ? "Datos de contacto de este pedido: podés cambiarlos."
                     : "Comprás como invitado: solo necesitamos cómo llamarte y un celular para coordinar el pedido."}
                 </p>
+                <OrderedForChoice
+                  value={form.buyer.orderedFor}
+                  onChange={(orderedFor) => set({ buyer: { ...form.buyer, orderedFor } })}
+                />
                 <div className="grid gap-1.5">
                   <label htmlFor={`${id}-name`} className="text-[14px] font-semibold">
-                    Nombre
+                    {form.buyer.orderedFor === "OTHER" ? "Nombre de quien recibe o retira" : "Nombre"}
                   </label>
                   <input
                     id={`${id}-name`}
@@ -493,7 +539,7 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                 </div>
                 <div className="grid gap-1.5">
                   <label htmlFor={`${id}-phone`} className="text-[14px] font-semibold">
-                    Celular
+                    {form.buyer.orderedFor === "OTHER" ? "Celular de quien recibe o retira" : "Tu celular"}
                   </label>
                   <input
                     id={`${id}-phone`}
@@ -509,7 +555,9 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                     aria-describedby={`${id}-phone-help${showBuyerErrors && buyerErrors.phone ? ` ${id}-phone-error` : ""}`}
                   />
                   <p id={`${id}-phone-help`} className="text-[12.5px] text-[#6b645c]">
-                    Para avisarte cuando tu pedido esté listo o si hay que coordinar algo.
+                    {form.buyer.orderedFor === "OTHER"
+                      ? "Lo usamos para coordinar la entrega o el retiro con esa persona."
+                      : "Para avisarte cuando tu pedido esté listo o si hay que coordinar algo. Si el pedido es para otra persona, elegí «Para otra persona»."}
                   </p>
                   {showBuyerErrors && buyerErrors.phone ? (
                     <p id={`${id}-phone-error`} className="text-[13px] font-medium text-[#b42318]">
@@ -539,6 +587,34 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                     </p>
                   ) : null}
                 </div>
+                {form.buyer.orderedFor === "OTHER" && buyerSession.state.status !== "identified" ? (
+                  <div className="grid gap-1.5">
+                    <label htmlFor={`${id}-own-phone`} className="text-[14px] font-semibold">
+                      Tu celular <span className="font-normal text-[#6b645c]">(opcional)</span>
+                    </label>
+                    <input
+                      id={`${id}-own-phone`}
+                      className={field}
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="099 123 456"
+                      maxLength={32}
+                      value={form.buyer.purchaserPhone}
+                      onChange={(e) => set({ buyer: { ...form.buyer, purchaserPhone: e.target.value } })}
+                      aria-invalid={showBuyerErrors && Boolean(buyerErrors.purchaserPhone)}
+                      aria-describedby={`${id}-own-phone-help${showBuyerErrors && buyerErrors.purchaserPhone ? ` ${id}-own-phone-error` : ""}`}
+                    />
+                    <p id={`${id}-own-phone-help`} className="text-[12.5px] text-[#6b645c]">
+                      Si después querés sumar esta compra a Mi Flikker, te mandamos el código a este número (nunca al de quien recibe). No se lo mostramos a nadie.
+                    </p>
+                    {showBuyerErrors && buyerErrors.purchaserPhone ? (
+                      <p id={`${id}-own-phone-error`} className="text-[13px] font-medium text-[#b42318]">
+                        {buyerErrors.purchaserPhone}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
                 {quote ? <p className="text-[12.5px] text-[#6b645c]">{quote.consent.orderNotice}</p> : null}
                 {footer()}
               </div>
@@ -1068,10 +1144,11 @@ export function ReviewStep({
       <NoticeList items={quote.blockers.filter((b) => b.step !== "summary")} tone="error" />
 
       <div>
-        <SummaryBlock title="Tus datos" onEdit={() => go(1)}>
+        <SummaryBlock title={form.buyer.orderedFor === "OTHER" ? "Para otra persona" : "Tus datos"} onEdit={() => go(1)}>
           <p>{form.buyer.name.trim()}</p>
           <p>{form.buyer.phone.trim()}</p>
           {emailGiven ? <p>{form.buyer.email.trim()}</p> : null}
+          {form.buyer.orderedFor === "OTHER" && form.buyer.purchaserPhone.trim() ? <p>Tu celular: {form.buyer.purchaserPhone.trim()}</p> : null}
         </SummaryBlock>
         <SummaryBlock title={quote.fulfillment === "PICKUP" ? "Retiro" : "Entrega"} onEdit={() => go(quote.fulfillment === "PICKUP" ? 2 : 3)}>
           {quote.fulfillment === "PICKUP" ? (
