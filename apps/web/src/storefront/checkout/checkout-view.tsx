@@ -53,7 +53,7 @@ import { termsText } from "./terms";
 import { canConfirm, paymentLabel } from "./place-order";
 import { OrderReceipt } from "./order-receipt";
 import { usePlaceOrder, type PlaceState } from "./use-place-order";
-import { BuyerLogin, localPhone, useBuyerSession } from "./buyer-login";
+import { BuyerLogin, connectNotice, localPhone, useBuyerSession } from "./buyer-login";
 
 const DeliveryMap = dynamic(() => import("./delivery-map"), {
   ssr: false,
@@ -463,6 +463,7 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                       })
                     }
                     onLoggedOut={() => undefined}
+                    notice={connectNotice(params.get("miflikker"))}
                   />
                 ) : null}
                 <p className="text-[14px] text-[#5e574f]">

@@ -17,6 +17,11 @@ import type { NextConfig } from "next";
 //   initUrl as "https://flikker.site/dashboard", giving redirect() a valid base.
 const nextConfig: NextConfig = {
   output: "standalone",
+  // C5.3 — El log de pedidos de `next dev` imprime la URL con su query: la
+  // vuelta de Mi Flikker lleva el código de autorización (un uso, 60 s, PKCE)
+  // y no tiene que quedar en ninguna terminal. En producción Next no registra
+  // pedidos entrantes.
+  logging: { incomingRequests: { ignore: [/\/cuenta\/vuelta/] } },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   experimental: { trustHostHeader: true } as any,
   // Entrada estable de "Mi Flikker" (https://flikker.site/mi) — acceso
@@ -38,6 +43,14 @@ const nextConfig: NextConfig = {
       { source: "/pedido/:token*", headers: privateHeaders },
       { source: "/vista-previa-tienda/pedido/:token*", headers: privateHeaders },
       { source: "/api/storefront/:subdomain/orders/:path*", headers: privateHeaders },
+      // C5.3 — Consentimiento de "Continuar con Mi Flikker": nunca dentro de
+      // un iframe (clickjacking) ni cacheado; y la vuelta a la tienda, sin
+      // caché ni Referer (lleva el código de un solo uso en la URL).
+      {
+        source: "/mi-flikker/conectar",
+        headers: [...privateHeaders, { key: "X-Frame-Options", value: "DENY" }, { key: "Content-Security-Policy", value: "frame-ancestors 'none'" }],
+      },
+      { source: "/tienda/:subdomain/cuenta/:path*", headers: privateHeaders },
     ];
   },
   async redirects() {

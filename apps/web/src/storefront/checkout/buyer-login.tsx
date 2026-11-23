@@ -5,6 +5,9 @@ import { Check, LogOut, UserRound } from "lucide-react";
 
 /**
  * C5.2 — "Ingresar con Mi Flikker" dentro de la tienda.
+ * C5.3 — "Continuar con Mi Flikker": quien ya tiene la sesión abierta en Mi
+ * Flikker se conecta sin volver a pedir el código (navegación completa a
+ * `/cuenta/conectar`, que lo resuelve en el servidor).
  *
  * El celular se verifica con un código; la sesión queda en una cookie
  * httpOnly host-only de ESTA tienda (este componente nunca ve el token). Es
@@ -18,11 +21,29 @@ export interface BuyerProfile {
   email: string | null;
 }
 
+/** Formas de ingreso disponibles en esta tienda (las decide el servidor). */
+export interface BuyerMethods {
+  otp: boolean;
+  connect: boolean;
+}
+const ALL_METHODS: BuyerMethods = { otp: true, connect: false };
+
 type SessionState =
   | { status: "loading" }
   | { status: "unavailable" }
-  | { status: "guest" }
+  | { status: "guest"; methods?: BuyerMethods }
   | { status: "identified"; buyer: BuyerProfile };
+
+/** Resultado de volver de Mi Flikker (`?miflikker=`): solo un aviso, nunca datos de autorización. */
+export type ConnectNotice = "cancelado" | "error" | "no-disponible" | null;
+export function connectNotice(raw: string | null): ConnectNotice {
+  return raw === "cancelado" || raw === "error" || raw === "no-disponible" ? raw : null;
+}
+const NOTICE_TEXT: Record<Exclude<ConnectNotice, null>, string> = {
+  cancelado: "Cancelaste la conexión con Mi Flikker. Podés seguir como invitado.",
+  error: "No pudimos conectar tu cuenta de Mi Flikker. Probá de nuevo o seguí como invitado.",
+  "no-disponible": "La conexión con Mi Flikker no está disponible ahora. Podés seguir como invitado.",
+};
 
 const CSRF = { "x-flikker-csrf": "1" };
 
@@ -44,9 +65,11 @@ export function useBuyerSession(buyerApi: string | null | undefined, onLoadedIde
       let next: SessionState = { status: "guest" };
       try {
         const res = await fetch(`${buyerApi}/session`, { credentials: "same-origin", cache: "no-store" });
-        const data = (await res.json()) as { available?: boolean; authenticated?: boolean; buyer?: BuyerProfile };
-        if (!data.available) next = { status: "unavailable" };
+        const data = (await res.json()) as { available?: boolean; authenticated?: boolean; buyer?: BuyerProfile; methods?: Partial<BuyerMethods> };
+        const methods: BuyerMethods = { otp: data.methods?.otp ?? true, connect: data.methods?.connect === true };
+        if (!data.available || (!methods.otp && !methods.connect)) next = { status: "unavailable" };
         else if (data.authenticated && data.buyer) next = { status: "identified", buyer: data.buyer };
+        else next = { status: "guest", methods };
       } catch {
         next = { status: "guest" };
       }
@@ -76,6 +99,8 @@ export function BuyerLogin({
   session,
   onIdentified,
   onLoggedOut,
+  notice = null,
+  connectHref = "/cuenta/conectar?volver=checkout",
 }: {
   buyerApi: string;
   storeName: string;
@@ -83,6 +108,8 @@ export function BuyerLogin({
   session: ReturnType<typeof useBuyerSession>;
   onIdentified: (buyer: BuyerProfile) => void;
   onLoggedOut: () => void;
+  notice?: ConnectNotice;
+  connectHref?: string;
 }) {
   const id = useId();
   const [step, setStep] = useState<"idle" | "phone" | "code">("idle");
@@ -153,7 +180,7 @@ export function BuyerLogin({
     try {
       await post("logout", {});
     } finally {
-      session.setState({ status: "guest" });
+      session.setState({ status: "guest", methods: guestMethods });
       onLoggedOut();
       setBusy(false);
     }
@@ -161,6 +188,7 @@ export function BuyerLogin({
 
   const state = session.state;
   if (state.status === "unavailable") return null;
+  const guestMethods = state.status === "guest" ? (state.methods ?? ALL_METHODS) : ALL_METHODS;
   const benefit = onlineStamps ? `tu compra suma un sello en ${storeName}` : `tu compra queda guardada en tu cuenta de ${storeName}`;
 
   return (
@@ -189,13 +217,29 @@ export function BuyerLogin({
         </div>
       ) : null}
 
+      {notice && state.status === "guest" ? (
+        <p role="status" className="mt-2 text-[14px] font-medium text-[#3d3731]">
+          {NOTICE_TEXT[notice]}
+        </p>
+      ) : null}
+
       {state.status === "guest" && step === "idle" ? (
         <div className="mt-1.5 grid gap-2 text-[14px] text-[#3d3731]">
-          <p>Ingresá con tu celular y {benefit}. Es opcional: también podés seguir como invitado.</p>
-          <div>
-            <button type="button" className={primary} onClick={() => setStep("phone")}>
-              Ingresar con Mi Flikker
-            </button>
+          <p>
+            {guestMethods.connect ? "Usá tu cuenta" : "Ingresá con tu celular"} y {benefit}. Es opcional: también podés seguir como invitado.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {guestMethods.connect ? (
+              // Navegación completa: el inicio del flujo lo arma el servidor de la tienda.
+              <a href={connectHref} className={primary}>
+                Continuar con Mi Flikker
+              </a>
+            ) : null}
+            {guestMethods.otp ? (
+              <button type="button" className={guestMethods.connect ? secondary : primary} onClick={() => setStep("phone")}>
+                {guestMethods.connect ? "Ingresar con un código" : "Ingresar con Mi Flikker"}
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

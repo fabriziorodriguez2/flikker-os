@@ -5,6 +5,7 @@ import MiFlikkerHeader, {
   MiFlikkerMark,
 } from "@/components/public/mi-flikker-header";
 import CommunicationPreferences from "./communication-preferences";
+import ConnectedStores from "./connected-stores";
 
 export interface AccountProfile {
   phone: string;
@@ -92,6 +93,7 @@ export default function AccountTab({
         </div>
       ) : null}
       <CommunicationPreferences />
+      <ConnectedStores />
       <button
         type="button"
         onClick={onLogout}

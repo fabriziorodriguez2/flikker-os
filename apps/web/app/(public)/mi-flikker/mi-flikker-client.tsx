@@ -435,7 +435,17 @@ export function placeSummary(place: MyFlikkerPlace): {
   };
 }
 
-function VerifyScreen({ onVerified }: { onVerified: () => void }) {
+/**
+ * Ingreso por WhatsApp de Mi Flikker. También lo usa `/mi-flikker/conectar`
+ * (C5.3) cuando la persona todavía no tiene sesión: mismo flujo, otro texto.
+ */
+export function VerifyScreen({
+  onVerified,
+  description = "Ingresá el mismo WhatsApp con el que te registraste en tus negocios Flikker para ver tus tarjetas y recompensas ahí.",
+}: {
+  onVerified: () => void;
+  description?: string;
+}) {
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
@@ -473,8 +483,7 @@ function VerifyScreen({ onVerified }: { onVerified: () => void }) {
     <Shell>
       <MiFlikkerTitle />
       <p className="mt-1 text-center text-sm text-[#8A91A3]">
-        Ingresá el mismo WhatsApp con el que te registraste en tus negocios
-        Flikker para ver tus tarjetas y recompensas ahí.
+        {description}
       </p>
 
       <div className="mt-6 w-full space-y-3">

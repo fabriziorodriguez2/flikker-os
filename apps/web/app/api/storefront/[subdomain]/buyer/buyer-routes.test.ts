@@ -85,7 +85,7 @@ describe("C5.2 — rutas de sesión de comprador en la tienda", () => {
   it("sesión vencida en la API: se borra la cookie", async () => {
     fetchMock.mockResolvedValue(Response.json({ authenticated: false }));
     const res = await session(req("/api/storefront/cafelaesquina/buyer/session", { method: "GET", headers: { cookie: `flk_store_session=${TOKEN}` } }), params);
-    expect(await res.json()).toEqual({ available: true, authenticated: false });
+    expect(await res.json()).toEqual({ available: true, authenticated: false, methods: { otp: true, connect: false } });
     expect(res.headers.get("set-cookie")).toMatch(/flk_store_session=;.*Max-Age=0/i);
   });
 
@@ -125,5 +125,21 @@ describe("C5.2 — rutas de sesión de comprador en la tienda", () => {
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ message: "No encontrado" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("C5.3: 'Continuar con Mi Flikker' solo si la API lo habilita Y el servidor tiene el host central configurado", async () => {
+    const ENV = process.env.MI_FLIKKER_ORIGIN;
+    try {
+      fetchMock.mockImplementation(() => Promise.resolve(Response.json({ authenticated: false, methods: { otp: false, miFlikker: true } })));
+      delete process.env.MI_FLIKKER_ORIGIN;
+      let res = await session(req("/api/storefront/cafelaesquina/buyer/session", { method: "GET" }), params);
+      expect((await res.json()).methods).toEqual({ otp: false, connect: false });
+      process.env.MI_FLIKKER_ORIGIN = "http://localhost:3100";
+      res = await session(req("/api/storefront/cafelaesquina/buyer/session", { method: "GET" }), params);
+      expect((await res.json()).methods).toEqual({ otp: false, connect: true });
+    } finally {
+      if (ENV === undefined) delete process.env.MI_FLIKKER_ORIGIN;
+      else process.env.MI_FLIKKER_ORIGIN = ENV;
+    }
   });
 });
