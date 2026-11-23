@@ -572,7 +572,10 @@ describe('Flikker Commerce — C5.2 login de comprador y pedido vinculado (integ
       .get(`/public/stores/${a.subdomain}/buyer/session`)
       .set('x-commerce-buyer-session', expired.token)
       .expect(200);
-    expect(res.body).toEqual({ authenticated: false });
+    expect(res.body).toEqual({
+      authenticated: false,
+      methods: { otp: true, miFlikker: true },
+    });
   });
 
   // ── Pedido vinculado ─────────────────────────────────────────────────────

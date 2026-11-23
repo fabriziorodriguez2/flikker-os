@@ -720,6 +720,7 @@ model Business {
   commerceLoyaltyCredits        CommerceLoyaltyCredit[]
   commerceLoyaltyEntries        CommerceLoyaltyEntry[]
   commerceBuyerSessions         CommerceBuyerSession[]
+  commerceBuyerAuthCodes        CommerceBuyerAuthCode[]
   commerceZones                 CommerceDeliveryZone[]
   commerceMedia                 CommerceMedia[]
   commerceCategories            CommerceCategory[]
@@ -2124,10 +2125,11 @@ model FlikkerAccount {
   /// relación puntual con un negocio.
   welcomeLinkSentAt DateTime? @map("welcome_link_sent_at")
 
-  customers     Customer[]
-  sessions      FlikkerAccountSession[]
+  customers      Customer[]
+  sessions       FlikkerAccountSession[]
   /// C5.2 — Sesiones de comprador, una por tienda. Nunca la sesión global.
-  buyerSessions CommerceBuyerSession[]
+  buyerSessions  CommerceBuyerSession[]
+  buyerAuthCodes CommerceBuyerAuthCode[]
 
   @@map("flikker_accounts")
 }
@@ -4461,6 +4463,7 @@ model CommerceStore {
   modifierGroups CommerceModifierGroup[]
   orders         CommerceOrder[]
   buyerSessions  CommerceBuyerSession[]
+  buyerAuthCodes CommerceBuyerAuthCode[]
 
   // C2.5 — Diseño de la tienda. Los colores, la portada, el título y la
   // descripción son los de la identidad (arriba): no se duplican acá.
@@ -5601,4 +5604,29 @@ model CommerceBuyerSession {
   @@index([flikkerAccountId])
   @@index([expiresAt])
   @@map("commerce_buyer_sessions")
+}
+
+/// C5.3 — "Continuar con Mi Flikker": código de autorización de un solo uso
+/// que el host central emite para UNA tienda y UNA cuenta, atado al
+/// `code_challenge` PKCE (S256) de la tienda. Solo se guarda el hash; vence a
+/// los 60 s; se consume con una escritura condicional.
+model CommerceBuyerAuthCode {
+  id               String    @id @default(uuid())
+  businessId       String    @map("business_id")
+  storeId          String    @map("store_id")
+  flikkerAccountId String    @map("flikker_account_id")
+  codeHash         String    @unique @map("code_hash")
+  codeChallenge    String    @map("code_challenge")
+  expiresAt        DateTime  @map("expires_at")
+  consumedAt       DateTime? @map("consumed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  business       Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  store          CommerceStore  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  flikkerAccount FlikkerAccount @relation(fields: [flikkerAccountId], references: [id], onDelete: Cascade)
+
+  @@index([flikkerAccountId, createdAt])
+  @@index([storeId, createdAt])
+  @@index([expiresAt])
+  @@map("commerce_buyer_auth_codes")
 }

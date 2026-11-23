@@ -53,17 +53,39 @@ export class BuyerAuthService {
     private readonly sender: BuyerOtpSender | null,
   ) {}
 
+  /** Ingreso por código (C5.2): necesita un envío (solo simulado fuera de producción). */
   available() {
     return Boolean(this.sender) && publicCartEnabled();
   }
 
-  private async store(subdomain: string) {
+  /**
+   * "Continuar con Mi Flikker" (C5.3): no manda mensajes, usa la sesión
+   * central ya abierta. Sigue atado al carrito público (apagado en
+   * producción hasta el lanzamiento).
+   */
+  connectAvailable() {
+    return publicCartEnabled();
+  }
+
+  private methods() {
+    return { otp: this.available(), miFlikker: this.connectAvailable() };
+  }
+
+  /** Tienda publicada con al menos una forma de ingreso disponible. */
+  async resolveStore(subdomain: string) {
+    if (!this.available() && !this.connectAvailable()) {
+      throw new NotFoundException(UNAVAILABLE);
+    }
+    return this.storefront.resolvePublic(subdomain);
+  }
+
+  private async otpStore(subdomain: string) {
     if (!this.available()) throw new NotFoundException(UNAVAILABLE);
     return this.storefront.resolvePublic(subdomain);
   }
 
   async start(subdomain: string, phone: string, now = new Date()) {
-    const store = await this.store(subdomain);
+    const store = await this.otpStore(subdomain);
     const phoneE164 = parsePhone(phone);
     const storeStarts = await this.verifications.countStoreStarts(
       store.id,
@@ -107,7 +129,7 @@ export class BuyerAuthService {
     userAgent: string | null,
     now = new Date(),
   ) {
-    const store = await this.store(subdomain);
+    const store = await this.otpStore(subdomain);
     const phoneE164 = parsePhone(phone);
     const ok = await this.verifications.verifyForStore(
       phoneE164,
@@ -126,6 +148,22 @@ export class BuyerAuthService {
       );
     }
     const account = await this.getOrCreateAccount(phoneE164);
+    return this.issueSession(store, account.id, phoneE164, userAgent, now);
+  }
+
+  /**
+   * Emite la sesión de comprador de ESTA tienda para una cuenta cuya
+   * identidad ya se probó (código de la tienda en C5.2, o la sesión central
+   * de Mi Flikker + autorización explícita en C5.3). Nunca crea la sesión
+   * global de Mi Flikker.
+   */
+  async issueSession(
+    store: { id: string; businessId: string },
+    flikkerAccountId: string,
+    phoneE164: string,
+    userAgent: string | null,
+    now = new Date(),
+  ) {
     const token = newBuyerToken();
     const expiresAt = new Date(
       now.getTime() + BUYER_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
@@ -134,7 +172,7 @@ export class BuyerAuthService {
       data: {
         businessId: store.businessId,
         storeId: store.id,
-        flikkerAccountId: account.id,
+        flikkerAccountId,
         tokenHash: hashBuyerToken(token),
         userAgent: userAgent?.slice(0, 300) ?? null,
         expiresAt,
@@ -143,17 +181,24 @@ export class BuyerAuthService {
     return {
       token,
       expiresAt: expiresAt.toISOString(),
-      buyer: await this.buyerView(store.businessId, account.id, phoneE164),
+      buyer: await this.buyerView(
+        store.businessId,
+        flikkerAccountId,
+        phoneE164,
+      ),
     };
   }
 
   /** Estado de la sesión y datos para precargar el checkout. */
   async session(subdomain: string, token: unknown) {
-    const store = await this.store(subdomain);
+    const store = await this.resolveStore(subdomain);
     const identity = await findBuyerSession(this.prisma, token, store.id);
-    if (!identity) return { authenticated: false as const };
+    if (!identity) {
+      return { authenticated: false as const, methods: this.methods() };
+    }
     return {
       authenticated: true as const,
+      methods: this.methods(),
       expiresAt: identity.expiresAt.toISOString(),
       buyer: await this.buyerView(
         store.businessId,
