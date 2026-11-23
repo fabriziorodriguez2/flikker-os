@@ -123,6 +123,8 @@ export class BuyerConnectService {
         firstName: customer?.name?.trim().split(/\s+/)[0] ?? null,
       },
       alreadyConnected: existing > 0,
+      /** Para "Cancelar": la misma vuelta derivada en el servidor, sin código. */
+      redirectUri: storeReturnUrl(store.subdomain!),
     };
   }
 

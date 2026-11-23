@@ -411,6 +411,7 @@ describe('Flikker Commerce — C5.3 Continuar con Mi Flikker (integration)', () 
         firstName: null,
       },
       alreadyConnected: false,
+      redirectUri: `https://${ctx.subdomain}.flikker.uy/cuenta/vuelta`,
     });
     expect(JSON.stringify(view)).not.toContain(user.phone.e164);
     await expect(connect.view(ctx.subdomain, undefined)).rejects.toMatchObject({
