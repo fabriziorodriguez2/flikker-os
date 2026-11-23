@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { clientIp } from "@/src/storefront/client-ip";
 import { CLIENT_IP_HEADER, proxyKeyHeaders } from "@/src/storefront/data";
@@ -25,15 +26,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ sub
   const ip = clientIp((name) => req.headers.get(name));
   const key = proxyKeyHeaders();
   const forwarded: Record<string, string> = ip && Object.keys(key).length ? { [CLIENT_IP_HEADER]: ip } : {};
+  // Correlación: el mismo id queda en el error de la API y vuelve al navegador.
+  const requestId = randomUUID();
   const res = await fetch(`${API_URL}/public/stores/${subdomain}/checkout/quote`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...key, ...forwarded },
+    headers: { "Content-Type": "application/json", "x-request-id": requestId, ...key, ...forwarded },
     body: body || "{}",
     cache: "no-store",
   });
   const text = await res.text();
   return new NextResponse(text, {
     status: res.status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "x-request-id": res.headers.get("x-request-id") ?? requestId },
   });
 }

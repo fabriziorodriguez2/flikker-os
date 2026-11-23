@@ -110,4 +110,20 @@ describe("C5.2 — rutas de sesión de comprador en la tienda", () => {
     await place(req("/api/storefront/cafelaesquina/checkout/place", { headers: { "content-type": "application/json" }, body: "{}" }), params);
     expect(sentHeaders()["x-commerce-buyer-session"]).toBeUndefined();
   });
+
+  it("correlación: el pedido viaja con un x-request-id del servidor y vuelve el de la API", async () => {
+    fetchMock.mockResolvedValue(new Response('{"statusCode":404,"path":"/x","requestId":"rid-api"}', { status: 404, headers: { "x-request-id": "rid-api" } }));
+    const res = await place(req("/api/storefront/cafelaesquina/checkout/place", { headers: { "content-type": "application/json", "x-request-id": "del-navegador" }, body: "{}" }), params);
+    const sent = sentHeaders()["x-request-id"];
+    expect(sent).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sent).not.toBe("del-navegador");
+    expect(res.headers.get("x-request-id")).toBe("rid-api");
+  });
+
+  it("una ruta de la web que rechaza por host no llama a la API ni inventa un id de la API", async () => {
+    const res = await place(req("/api/storefront/cafelaesquina/checkout/place", { host: "otra.localhost:3100", headers: { "content-type": "application/json" }, body: "{}" }), params);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ message: "No encontrado" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
