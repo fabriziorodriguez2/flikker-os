@@ -5002,6 +5002,14 @@ model CommerceOrder {
   /// escribe llega con C4.4/C6). Una devolución total se expresa con
   /// `paymentStatus` REFUND_PENDING/REFUNDED, no con esta columna.
   refundedAmount       Decimal   @default(0) @map("refunded_amount") @db.Decimal(12, 2)
+  /// C5.1 — Reglas de fidelización vigentes AL COMPLETAR (sellos activos,
+  /// mínimo, Flikker Pass activo, programa). Cambiar la configuración después
+  /// no altera pedidos ya completados. Null en pedidos anteriores.
+  loyaltySnapshot      Json?     @map("loyalty_snapshot")
+  /// C5.1/C5.2 — Cuándo quedó vinculado a una identidad verificada: al
+  /// colocarlo con sesión de comprador, o al reclamarlo después (C5.4). El
+  /// plazo de 30 días (O3) solo corre si se vinculó DESPUÉS de completarse.
+  buyerLinkedAt        DateTime? @map("buyer_linked_at")
 
   /// Código de una lista cerrada (ver order-state.ts).
   closeReason    String?             @map("close_reason")
@@ -5511,6 +5519,9 @@ model CommerceLoyaltyCredit {
   reviewResolvedAt      DateTime?                   @map("review_resolved_at")
   reviewResolvedById    String?                     @map("review_resolved_by_id")
   creditedAt            DateTime?                   @map("credited_at")
+  /// C5.1 — Cuándo se evaluó el desbloqueo de la tarjeta tras acreditar. Null
+  /// en un CREDITED = pendiente: el worker lo completa (idempotente).
+  unlockEvaluatedAt     DateTime?                   @map("unlock_evaluated_at")
   reversedAt            DateTime?                   @map("reversed_at")
   createdAt             DateTime                    @default(now()) @map("created_at")
   updatedAt             DateTime                    @updatedAt @map("updated_at")

@@ -39,6 +39,7 @@ import type {
   RequestDecisionDto,
   UpdateOrderSettingsDto,
 } from './orders.dto';
+import { loyaltySnapshotFor } from '../loyalty/loyalty-snapshot';
 
 export interface Actor {
   userId: string;
@@ -505,6 +506,12 @@ export class OrdersService {
         break;
       case 'COMPLETE':
         data.completedAt = now;
+        // C5.1 — Reglas de fidelización vigentes AL COMPLETAR, en la misma
+        // transacción: cambiarlas después no altera este pedido.
+        data.loyaltySnapshot = (await loyaltySnapshotFor(
+          tx,
+          order.businessId,
+        )) as unknown as Prisma.InputJsonValue;
         break;
       case 'REJECT':
       case 'CANCEL':

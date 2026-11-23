@@ -17,6 +17,7 @@ import {
   type OrderFacts,
   type ProgramFacts,
 } from './loyalty-rules';
+import { parseLoyaltySnapshot, programFromSnapshot } from './loyalty-snapshot';
 
 /** Eventos del outbox de pedidos que pueden cambiar la elegibilidad. */
 export const LOYALTY_TRIGGER_EVENTS = new Set([
@@ -56,6 +57,8 @@ const ORDER_SELECT = {
   subtotal: true,
   discountTotal: true,
   refundedAmount: true,
+  loyaltySnapshot: true,
+  buyerLinkedAt: true,
   store: { select: { loyaltyStampsEnabled: true, loyaltyMinAmount: true } },
   business: { select: { timezone: true } },
 } satisfies Prisma.CommerceOrderSelect;
@@ -134,15 +137,7 @@ export class CommerceLoyaltyService {
     // tiene que ver el crédito ya confirmado. Si esto falla, el evento del
     // outbox se reintenta; el crédito ya está y el desbloqueo es idempotente
     // (transición guardada ACTIVE → UNLOCKED).
-    if (unlock) {
-      await this.orchestrator.afterCommerceCredit(
-        unlock.businessId,
-        unlock.customerId,
-        unlock.timezone,
-        unlock.occurredAt,
-        now,
-      );
-    }
+    if (unlock) await this.evaluateUnlock(unlock, now);
     return result;
   }
 
@@ -154,7 +149,7 @@ export class CommerceLoyaltyService {
     now: Date,
   ) {
     const program = await this.programFacts(tx, order);
-    const decision = decideFirstCredit(facts(order), program.facts, now);
+    const decision = decideFirstCredit(facts(order), program.facts);
 
     if (decision.kind === 'credit') {
       const occurredAt = order.completedAt!;
@@ -206,6 +201,7 @@ export class CommerceLoyaltyService {
       return {
         result: done('CREDITED', Status.CREDITED, 'ELIGIBLE'),
         unlock: {
+          creditId: saved.id,
           businessId: order.businessId,
           customerId: order.customerId!,
           timezone: order.business.timezone,
@@ -404,9 +400,12 @@ export class CommerceLoyaltyService {
     };
   }
 
+  /** Solo si el desbloqueo de este crédito todavía no se evaluó (marca persistente). */
   private unlockFor(order: OrderRow, credit: CommerceLoyaltyCredit) {
     if (!credit.customerId || !credit.occurredAt) return null;
+    if (credit.unlockEvaluatedAt) return null;
     return {
+      creditId: credit.id,
       businessId: order.businessId,
       customerId: credit.customerId,
       timezone: order.business.timezone,
@@ -414,8 +413,109 @@ export class CommerceLoyaltyService {
     };
   }
 
-  /** Flikker Pass activo = sellos prendidos + una recompensa elegible activa. */
+  /**
+   * Evalúa el desbloqueo de la tarjeta para un crédito ya confirmado y deja
+   * la marca `unlock_evaluated_at`. Idempotente: el desbloqueo es una
+   * transición guardada (ACTIVE → UNLOCKED) y crear tarjeta tiene su índice
+   * único; si dos procesos llegan a la vez, solo uno otorga.
+   */
+  private async evaluateUnlock(
+    unlock: {
+      creditId: string;
+      businessId: string;
+      customerId: string;
+      timezone: string;
+      occurredAt: Date;
+    },
+    now: Date,
+  ) {
+    await this.orchestrator.afterCommerceCredit(
+      unlock.businessId,
+      unlock.customerId,
+      unlock.timezone,
+      unlock.occurredAt,
+      now,
+    );
+    await this.prisma.commerceLoyaltyCredit.updateMany({
+      where: { id: unlock.creditId, unlockEvaluatedAt: null },
+      data: { unlockEvaluatedAt: new Date() },
+    });
+  }
+
+  /**
+   * C5.1 — Recuperación: créditos confirmados cuyo desbloqueo no se llegó a
+   * evaluar (el proceso se cayó entre la transacción del crédito y el
+   * desbloqueo, o el evento quedó DEAD). Lo corre el worker de Commerce.
+   * `graceMs` deja terminar a la llamada normal antes de "rescatarla".
+   */
+  async recoverPendingUnlocks(
+    opts: {
+      limit?: number;
+      graceMs?: number;
+      businessIds?: string[];
+      now?: Date;
+    } = {},
+  ) {
+    const now = opts.now ?? new Date();
+    const pending = await this.prisma.commerceLoyaltyCredit.findMany({
+      where: {
+        status: Status.CREDITED,
+        unlockEvaluatedAt: null,
+        creditedAt: { lte: new Date(now.getTime() - (opts.graceMs ?? 60_000)) },
+        ...(opts.businessIds ? { businessId: { in: opts.businessIds } } : {}),
+      },
+      orderBy: { creditedAt: 'asc' },
+      take: opts.limit ?? 50,
+      select: {
+        id: true,
+        businessId: true,
+        customerId: true,
+        occurredAt: true,
+        business: { select: { timezone: true } },
+      },
+    });
+    let evaluated = 0;
+    for (const c of pending) {
+      if (!c.customerId || !c.occurredAt) continue;
+      await this.evaluateUnlock(
+        {
+          creditId: c.id,
+          businessId: c.businessId,
+          customerId: c.customerId,
+          timezone: c.business.timezone,
+          occurredAt: c.occurredAt,
+        },
+        now,
+      );
+      evaluated++;
+    }
+    return { evaluated };
+  }
+
+  /**
+   * Flikker Pass activo = sellos prendidos + una recompensa elegible activa.
+   * Se usan las reglas VIGENTES AL COMPLETAR (foto en el pedido); solo un
+   * pedido anterior a la foto cae en la configuración actual.
+   */
   private async programFacts(tx: Tx, order: OrderRow) {
+    const snapshot = parseLoyaltySnapshot(order.loyaltySnapshot);
+    if (snapshot) {
+      const activeGoal = order.customerId
+        ? await tx.customerRewardGoal.findFirst({
+            where: {
+              businessId: order.businessId,
+              customerId: order.customerId,
+              status: RewardGoalStatus.ACTIVE,
+            },
+            select: { incentiveDefinitionId: true },
+          })
+        : null;
+      return {
+        facts: programFromSnapshot(snapshot),
+        incentiveDefinitionId:
+          activeGoal?.incentiveDefinitionId ?? snapshot.incentiveDefinitionId,
+      };
+    }
     const [settings, activeGoal, incentive] = await Promise.all([
       tx.retentionSettings.findUnique({
         where: { businessId: order.businessId },
@@ -667,6 +767,7 @@ function facts(order: OrderRow): OrderFacts {
     subtotalCents: toCents(order.subtotal),
     discountCents: toCents(order.discountTotal),
     refundedCents: toCents(order.refundedAmount),
+    linkedAt: order.buyerLinkedAt,
   };
 }
 

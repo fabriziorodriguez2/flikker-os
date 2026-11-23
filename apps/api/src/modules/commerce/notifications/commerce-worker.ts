@@ -3,6 +3,7 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { OrderLifecycleService } from '../orders/order-lifecycle.service';
 import { PaymentReconcilerService } from '../orders/payment-reconciler.service';
@@ -11,6 +12,7 @@ import { CommerceIntegrityService } from './commerce-integrity.service';
 import { OrderAlertsService } from './order-alerts.service';
 import { OrderNotificationsSender } from './order-notifications.sender';
 import { OrderOutboxProcessor, workerId } from './order-outbox.processor';
+import { CommerceLoyaltyService } from '../loyalty/commerce-loyalty.service';
 
 const TICK_MS = 5_000;
 const SWEEP_EVERY_TICKS = 6; // vencimientos, alertas por tiempo y conciliación: cada 30 s
@@ -41,6 +43,8 @@ export class CommerceWorker implements OnModuleInit, OnModuleDestroy {
     private readonly lifecycle: OrderLifecycleService,
     private readonly reconciler: PaymentReconcilerService,
     private readonly integrity: CommerceIntegrityService,
+    // C5.1 — Completa desbloqueos de Flikker Pass que quedaron sin evaluar.
+    @Optional() private readonly loyalty?: CommerceLoyaltyService,
   ) {}
 
   onModuleInit() {
@@ -76,6 +80,7 @@ export class CommerceWorker implements OnModuleInit, OnModuleDestroy {
         await this.lifecycle.sweep({ now });
         timers = await this.alerts.scanTimers(now);
         await this.reconciler.reconcile(now);
+        await this.loyalty?.recoverPendingUnlocks({ now });
       }
       if (tick % PRUNE_EVERY_TICKS === 0) await this.integrity.prune(now);
       return { events, mails, timers };

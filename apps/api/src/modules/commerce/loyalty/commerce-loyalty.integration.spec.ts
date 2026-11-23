@@ -471,7 +471,7 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
     // C5.4 lo hará con un reclamo verificado; acá se simula el vínculo.
     await prisma.commerceOrder.update({
       where: { id: o.id },
-      data: { customerId: w.customerId },
+      data: { customerId: w.customerId, buyerLinkedAt: new Date() },
     });
     await loyalty.reconcileOrder(o.id, 'test:claim');
     await loyalty.reconcileOrder(o.id, 'test:claim');
@@ -486,7 +486,7 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
     await loyalty.reconcileOrder(o.id, 'test');
     await prisma.commerceOrder.update({
       where: { id: o.id },
-      data: { customerId: w.customerId },
+      data: { customerId: w.customerId, buyerLinkedAt: new Date() },
     });
     await loyalty.reconcileOrder(o.id, 'test:claim');
     expect(await credit(o.id)).toMatchObject({
@@ -543,12 +543,19 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
     });
     expect((await credit(o.id)).status).toBe(Status.CREDITED);
 
-    // 5. Reembolso.
+    // 5. Reembolso (pendiente → confirmado).
     await prisma.commerceOrder.update({
       where: { id: o.id },
       data: { paymentStatus: 'REFUND_PENDING' },
     });
     await emit(o.id, 'refund_required');
+    await drain();
+    expect((await credit(o.id)).status).toBe(Status.CREDITED);
+    await prisma.commerceOrder.update({
+      where: { id: o.id },
+      data: { paymentStatus: 'REFUNDED' },
+    });
+    await emit(o.id, 'refund_completed');
     await drain();
     const c = await credit(o.id);
     expect(c).toMatchObject({
@@ -595,7 +602,7 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
 
     await prisma.commerceOrder.update({
       where: { id: a.id },
-      data: { paymentStatus: 'REFUND_PENDING' },
+      data: { paymentStatus: 'REFUNDED' },
     });
     await loyalty.reconcileOrder(a.id, 'test:refund');
     expect((await credit(a.id)).status).toBe(Status.REVERSED);
@@ -617,7 +624,7 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
 
   // ── Reembolsos ──────────────────────────────────────────────────────────
 
-  it('reembolso sin otra operación: revierte el sello; reembolso repetido o confirmado después no duplica movimientos', async () => {
+  it('reembolso sin otra operación: pendiente conserva el sello; confirmado lo revierte; eventos repetidos no duplican movimientos', async () => {
     const w = await world();
     const o = await order(w);
     await emit(o.id, 'order_completed');
@@ -631,10 +638,13 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
     await emit(o.id, 'refund_required');
     await emit(o.id, 'refund_required');
     await drain();
+    expect((await credit(o.id)).status).toBe(Status.CREDITED);
+    expect((await progress(w))?.progressVisits).toBe(1);
     await prisma.commerceOrder.update({
       where: { id: o.id },
       data: { paymentStatus: 'REFUNDED' },
     });
+    await emit(o.id, 'refund_completed');
     await emit(o.id, 'refund_completed');
     await drain();
 
@@ -649,8 +659,8 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
 
   it('reembolso confirmado antes de procesar el completado (eventos desordenados): nunca suma', async () => {
     const w = await world();
-    const o = await order(w, { paymentStatus: 'REFUND_PENDING' });
-    await emit(o.id, 'refund_required');
+    const o = await order(w, { paymentStatus: 'REFUNDED' });
+    await emit(o.id, 'refund_completed');
     await emit(o.id, 'order_completed');
     await drain();
     expect(await credit(o.id)).toMatchObject({
@@ -709,9 +719,9 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
 
     await prisma.commerceOrder.update({
       where: { id: o.id },
-      data: { paymentStatus: 'REFUND_PENDING' },
+      data: { paymentStatus: 'REFUNDED' },
     });
-    await emit(o.id, 'refund_required');
+    await emit(o.id, 'refund_completed');
     await drain();
     const c = await credit(o.id);
     expect(c).toMatchObject({
@@ -789,7 +799,7 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
     });
     await prisma.commerceOrder.update({
       where: { id: o.id },
-      data: { paymentStatus: 'REFUND_PENDING' },
+      data: { paymentStatus: 'REFUNDED' },
     });
     await loyalty.reconcileOrder(o.id, 'test:refund');
     expect(await credit(o.id)).toMatchObject({
@@ -801,7 +811,7 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
 
   // ── Recorrido real del panel ────────────────────────────────────────────
 
-  it('flujo real: cobro en efectivo → completar → sello; devolución aceptada → revierte; devolución hecha → sin duplicar', async () => {
+  it('flujo real: cobro en efectivo → completar → sello; devolución aceptada → lo conserva; devolución hecha → revierte una vez', async () => {
     const w = await world();
     const o = await order(w, {
       status: 'PICKED_UP',
@@ -840,7 +850,9 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
       .send({ decision: 'ACCEPT', version: v2.version })
       .expect(200);
     await drain();
-    expect((await credit(o.id)).status).toBe(Status.REVERSED);
+    // Devolución aceptada = pendiente: el sello se conserva hasta confirmarla.
+    expect((await credit(o.id)).status).toBe(Status.CREDITED);
+    expect((await progress(w))?.progressVisits).toBe(1);
 
     const v3 = await prisma.commerceOrder.findUniqueOrThrow({
       where: { id: o.id },
@@ -862,6 +874,177 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
     expect((await progress(w))?.progressVisits).toBe(0);
   });
 
+  // ── Cierre de integridad de C5.1 ─────────────────────────────────────────
+
+  it('devolución pendiente que se cancela (vuelve a cobrado): el cliente conserva el sello', async () => {
+    const w = await world();
+    const o = await order(w);
+    await loyalty.reconcileOrder(o.id, 'test');
+    await prisma.commerceOrder.update({
+      where: { id: o.id },
+      data: { paymentStatus: 'REFUND_PENDING' },
+    });
+    await emit(o.id, 'refund_required');
+    await drain();
+    await prisma.commerceOrder.update({
+      where: { id: o.id },
+      data: { paymentStatus: 'PAID' },
+    });
+    await emit(o.id, 'payment_confirmed');
+    await drain();
+    const c = await credit(o.id);
+    expect(c.status).toBe(Status.CREDITED);
+    expect(c.entries.map((e) => e.type)).toEqual(['CREDITED']);
+    expect((await progress(w))?.progressVisits).toBe(1);
+  });
+
+  it('devolución pendiente ANTES de acreditar: queda pendiente; si se cancela, acredita; si se confirma, no', async () => {
+    const w = await world();
+    const a = await order(w, { paymentStatus: 'REFUND_PENDING' });
+    await loyalty.reconcileOrder(a.id, 'test');
+    expect(await credit(a.id)).toMatchObject({
+      status: Status.PENDING,
+      reason: 'REFUND_PENDING',
+    });
+    await prisma.commerceOrder.update({
+      where: { id: a.id },
+      data: { paymentStatus: 'PAID' },
+    });
+    await loyalty.reconcileOrder(a.id, 'test:refund-cancelled');
+    expect((await credit(a.id)).status).toBe(Status.CREDITED);
+
+    const b = await order(w, {
+      paymentStatus: 'REFUND_PENDING',
+      completedAt: middayDaysAgo(6),
+    });
+    await loyalty.reconcileOrder(b.id, 'test');
+    await prisma.commerceOrder.update({
+      where: { id: b.id },
+      data: { paymentStatus: 'REFUNDED' },
+    });
+    await loyalty.reconcileOrder(b.id, 'test:refund-confirmed');
+    expect(await credit(b.id)).toMatchObject({
+      status: Status.NOT_ELIGIBLE,
+      reason: 'REFUNDED_BEFORE_CREDIT',
+    });
+  });
+
+  it('evento retrasado: una compra con identidad desde el principio suma aunque el worker la procese 40 días después', async () => {
+    const w = await world();
+    const completedAt = middayDaysAgo(40);
+    // La tarjeta ya existía cuando se compró.
+    await prisma.customerRewardGoal.update({
+      where: { id: w.goalId! },
+      data: { activatedAt: middayDaysAgo(60) },
+    });
+    const o = await order(w, { completedAt });
+    await prisma.commerceOrder.update({
+      where: { id: o.id },
+      data: { buyerLinkedAt: new Date(completedAt.getTime() - 2 * HOUR) },
+    });
+    await emit(o.id, 'order_completed');
+    await drain();
+    expect(await credit(o.id)).toMatchObject({
+      status: Status.CREDITED,
+      reason: 'ELIGIBLE',
+    });
+    expect((await progress(w))?.progressVisits).toBe(1);
+  });
+
+  it('caída entre el crédito y el desbloqueo: el worker lo completa después, una sola vez y sin premios duplicados', async () => {
+    const w = await world({ target: 1 });
+    const o = await order(w);
+    const spy = jest
+      .spyOn(orchestrator, 'afterCommerceCredit')
+      .mockRejectedValueOnce(new Error('proceso caído'));
+    await expect(loyalty.reconcileOrder(o.id, 'test')).rejects.toThrow(
+      'proceso caído',
+    );
+    spy.mockRestore();
+    const pending = await credit(o.id);
+    expect(pending.status).toBe(Status.CREDITED);
+    expect(pending.unlockEvaluatedAt).toBeNull();
+    expect(
+      (
+        await prisma.customerRewardGoal.findUniqueOrThrow({
+          where: { id: w.goalId! },
+        })
+      ).status,
+    ).toBe(RewardGoalStatus.ACTIVE);
+
+    // Dos recuperaciones a la vez (dos instancias del worker) + una tardía.
+    await Promise.all([
+      loyalty.recoverPendingUnlocks({ graceMs: 0, businessIds: [w.biz] }),
+      loyalty.recoverPendingUnlocks({ graceMs: 0, businessIds: [w.biz] }),
+    ]);
+    await loyalty.recoverPendingUnlocks({ graceMs: 0, businessIds: [w.biz] });
+    expect((await credit(o.id)).unlockEvaluatedAt).not.toBeNull();
+    const goal = await prisma.customerRewardGoal.findUniqueOrThrow({
+      where: { id: w.goalId! },
+    });
+    expect(goal.status).toBe(RewardGoalStatus.UNLOCKED);
+    expect(
+      await prisma.benefitParticipation.count({
+        where: { businessId: w.biz, customerId: w.customerId },
+      }),
+    ).toBe(1);
+    // Un evento repetido tampoco vuelve a evaluar.
+    await loyalty.reconcileOrder(o.id, 'test:again');
+    expect(
+      await prisma.benefitParticipation.count({
+        where: { businessId: w.biz, customerId: w.customerId },
+      }),
+    ).toBe(1);
+  });
+
+  it('configuración histórica: rigen las reglas del momento de completar, no las del momento en que se procesa', async () => {
+    // A: completada con sellos activos y mínimo 300; después el dueño apaga
+    // los sellos y sube el mínimo antes de que el worker procese.
+    const a = await world({ minAmount: '300.00' });
+    const oa = await order(a, { status: 'PICKED_UP' });
+    await http()
+      .post(`/commerce/orders/${oa.id}/actions`)
+      .set(a.h)
+      .send({ action: 'COMPLETE', version: oa.version })
+      .expect(200);
+    await prisma.commerceStore.update({
+      where: { id: a.storeId },
+      data: { loyaltyStampsEnabled: false, loyaltyMinAmount: '900.00' },
+    });
+    await drain();
+    expect(await credit(oa.id)).toMatchObject({
+      status: Status.CREDITED,
+      reason: 'ELIGIBLE',
+    });
+    expect((await credit(oa.id)).minAmountApplied?.toFixed(2)).toBe('300.00');
+
+    // B: completada con sellos apagados; activarlos después no la acredita.
+    const b = await world({ stamps: false });
+    const ob = await order(b, { status: 'PICKED_UP' });
+    await http()
+      .post(`/commerce/orders/${ob.id}/actions`)
+      .set(b.h)
+      .send({ action: 'COMPLETE', version: ob.version })
+      .expect(200);
+    await prisma.commerceStore.update({
+      where: { id: b.storeId },
+      data: { loyaltyStampsEnabled: true },
+    });
+    await drain();
+    expect(await credit(ob.id)).toMatchObject({
+      status: Status.NOT_ELIGIBLE,
+      reason: 'ONLINE_STAMPS_DISABLED',
+    });
+    const snap = await prisma.commerceOrder.findUniqueOrThrow({
+      where: { id: ob.id },
+    });
+    expect(snap.loyaltySnapshot).toMatchObject({
+      v: 1,
+      stampsEnabled: false,
+      passActive: true,
+    });
+  });
+
   // ── Aislamiento y panel ─────────────────────────────────────────────────
 
   it('aislamiento entre comercios: la compra de A no mueve la tarjeta de B, y B no lee ni cierra lo de A', async () => {
@@ -871,7 +1054,7 @@ describe('Flikker Commerce — C5.1 compras online en Flikker Pass (integration)
     await loyalty.reconcileOrder(o.id, 'test');
     await prisma.commerceOrder.update({
       where: { id: o.id },
-      data: { paymentStatus: 'REFUND_PENDING' },
+      data: { paymentStatus: 'REFUNDED' },
     });
     await loyalty.reconcileOrder(o.id, 'test:refund');
     const c = await credit(o.id);

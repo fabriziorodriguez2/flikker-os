@@ -597,21 +597,33 @@ La aritmética sigue en `computeGoalProgress`, que ahora devuelve `commerceStamp
 | `TEST_ORDER` | Pedido de prueba |
 | `ORDER_CLOSED` | Cancelado, rechazado o vencido |
 | `REFUNDED_BEFORE_CREDIT` | Devuelto antes de acreditarse |
-| `CLAIM_WINDOW_EXPIRED` | Más de 30 días desde que se completó (O3) |
+| `CLAIM_WINDOW_EXPIRED` | Compra de invitado vinculada (`buyer_linked_at`) más de 30 días después de completarse (O3). Una compra con identidad desde el principio nunca vence, aunque el worker la procese tarde |
 | `PASS_INACTIVE` | El comercio no tiene Flikker Pass activo |
 | `ONLINE_STAMPS_DISABLED` | El comercio no activó los sellos por compra |
 | `BELOW_MINIMUM` | Debajo del importe mínimo |
 
-**Pendiente (se reevalúa con el próximo evento):** `NOT_COMPLETED`, `NOT_PAID` y `GUEST_ORDER`.
+**Pendiente (se reevalúa con el próximo evento):** `NOT_COMPLETED`, `NOT_PAID`, `GUEST_ORDER` y `REFUND_PENDING` (devolución pendiente antes de acreditar).
 
 **Importe elegible:** productos − descuentos − devuelto, sin envío.
 
 **Devoluciones:**
-- Total (`REFUND_PENDING`/`REFUNDED`): revierte (`FULL_REFUND`).
+- Pendiente (`REFUND_PENDING`): **no revierte**. Si la compra ya sumaba, conserva el sello; si se rechaza, falla o cancela (vuelve a `PAID`), no pasa nada.
+- Total confirmada (`REFUNDED`): revierte (`FULL_REFUND`).
 - Parcial (`commerce_orders.refunded_amount`): ajusta el importe y conserva el sello mientras siga sobre el mínimo **vigente al acreditar**; debajo, revierte (`PARTIAL_REFUND_BELOW_MINIMUM`).
 - El flujo que escribe devoluciones parciales llega con C4.4/C6. Hoy C3 solo hace devoluciones totales.
 
 **Premio ya desbloqueado o canjeado (O4):** nunca se anula. Si la compra devuelta fue la única operación de ese día, se abre una incidencia (`REWARD_ALREADY_UNLOCKED` o `REWARD_ALREADY_REDEEMED`) que el comercio ve y marca como revisada en Commerce → Fidelización, con auditoría.
+
+### 16.4.1 Cierre de integridad (correcciones después de la revisión)
+
+| Riesgo | Corrección |
+|---|---|
+| Una devolución **pendiente** revertía el sello en forma definitiva | La reversión depende solo de lo confirmado (`REFUNDED` o `refunded_amount`). Pendiente: conserva el sello si ya sumaba; si todavía no sumaba, queda `PENDING/REFUND_PENDING` y acredita si la devolución se cancela |
+| El plazo de 30 días se medía con la hora del worker | Se mide entre `completedAt` y `commerce_orders.buyer_linked_at`. Solo aplica a compras vinculadas después de completarse |
+| Caída entre el crédito y el desbloqueo | `commerce_loyalty_credits.unlock_evaluated_at` marca la evaluación. El worker de Commerce (`recoverPendingUnlocks`, cada 30 s) completa los pendientes. Es idempotente: transición guardada e índice único de tarjeta activa |
+| La configuración se leía al procesar, no al completar | `commerce_orders.loyalty_snapshot`: Flikker Pass activo, sellos activos, mínimo y programa, guardados en la misma transacción que completa el pedido. Los pedidos sin foto (anteriores) usan la configuración actual |
+
+Migración `20261223090000_commerce_loyalty_integrity`: esas tres columnas, el índice de pendientes y un CHECK `0 ≤ refunded_amount ≤ total`.
 
 ### 16.5 Panel
 

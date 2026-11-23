@@ -19,6 +19,7 @@ const order = (o: Partial<OrderFacts> = {}): OrderFacts => ({
   subtotalCents: 50_000,
   discountCents: 0,
   refundedCents: 0,
+  linkedAt: null,
   ...o,
 });
 const program = (p: Partial<ProgramFacts> = {}): ProgramFacts => ({
@@ -30,7 +31,7 @@ const program = (p: Partial<ProgramFacts> = {}): ProgramFacts => ({
 
 describe('C5.1 — reglas de elegibilidad (puras)', () => {
   it('compra completada, pagada y verificada: suma con su importe elegible', () => {
-    expect(decideFirstCredit(order(), program(), NOW)).toEqual({
+    expect(decideFirstCredit(order(), program())).toEqual({
       kind: 'credit',
       amountCents: 50_000,
     });
@@ -56,25 +57,26 @@ describe('C5.1 — reglas de elegibilidad (puras)', () => {
     ['sin cobrar', { paymentStatus: 'PENDING' }, 'pending', 'NOT_PAID'],
     ['invitado', { customerId: null }, 'pending', 'GUEST_ORDER'],
   ] as const)('%s → %s %s', (_l, o, kind, reason) => {
-    expect(decideFirstCredit(order(o), program(), NOW)).toEqual({
+    expect(decideFirstCredit(order(o), program())).toEqual({
       kind,
       reason,
     });
   });
 
   it('configuración del comercio y mínimo', () => {
+    expect(decideFirstCredit(order(), program({ passActive: false }))).toEqual({
+      kind: 'not_eligible',
+      reason: 'PASS_INACTIVE',
+    });
     expect(
-      decideFirstCredit(order(), program({ passActive: false }), NOW),
-    ).toEqual({ kind: 'not_eligible', reason: 'PASS_INACTIVE' });
-    expect(
-      decideFirstCredit(order(), program({ onlineStampsEnabled: false }), NOW),
+      decideFirstCredit(order(), program({ onlineStampsEnabled: false })),
     ).toEqual({ kind: 'not_eligible', reason: 'ONLINE_STAMPS_DISABLED' });
     expect(
-      decideFirstCredit(order(), program({ minAmountCents: 50_001 }), NOW),
+      decideFirstCredit(order(), program({ minAmountCents: 50_001 })),
     ).toEqual({ kind: 'not_eligible', reason: 'BELOW_MINIMUM' });
     // Exactamente el mínimo alcanza.
     expect(
-      decideFirstCredit(order(), program({ minAmountCents: 50_000 }), NOW).kind,
+      decideFirstCredit(order(), program({ minAmountCents: 50_000 })).kind,
     ).toBe('credit');
   });
 
@@ -85,15 +87,51 @@ describe('C5.1 — reglas de elegibilidad (puras)', () => {
       ),
     ).toBe(45_000);
     expect(eligibleAmountCents(order({ refundedCents: 60_000 }))).toBe(0);
+    // Solo cuenta lo devuelto CONFIRMADO: una devolución pendiente no lo cambia.
+    expect(eligibleAmountCents(order({ paymentStatus: 'REFUNDED' }))).toBe(0);
     expect(
       eligibleAmountCents(order({ paymentStatus: 'REFUND_PENDING' })),
-    ).toBe(0);
+    ).toBe(50_000);
   });
 
-  it(`O3: más de ${CLAIM_WINDOW_DAYS} días después de completar ya no suma`, () => {
-    const old = new Date(NOW.getTime() - (CLAIM_WINDOW_DAYS + 1) * 86_400_000);
+  it('devolución pendiente: no acredita todavía, pero queda pendiente (no descartada); si ya sumaba, lo conserva', () => {
     expect(
-      decideFirstCredit(order({ completedAt: old }), program(), NOW),
+      decideFirstCredit(order({ paymentStatus: 'REFUND_PENDING' }), program()),
+    ).toEqual({ kind: 'pending', reason: 'REFUND_PENDING' });
+    expect(
+      decideCredited(order({ paymentStatus: 'REFUND_PENDING' }), {
+        amountCents: 50_000,
+        minAppliedCents: null,
+      }),
+    ).toEqual({ kind: 'keep' });
+  });
+
+  it(`O3: el plazo de ${CLAIM_WINDOW_DAYS} días es del reclamo, no de la demora del worker`, () => {
+    const completedAt = new Date(NOW.getTime() - 90 * 86_400_000);
+    // Identidad desde el principio (o pedido anterior a la columna): nunca vence.
+    expect(decideFirstCredit(order({ completedAt }), program()).kind).toBe(
+      'credit',
+    );
+    expect(
+      decideFirstCredit(
+        order({
+          completedAt,
+          linkedAt: new Date(completedAt.getTime() - 60_000),
+        }),
+        program(),
+      ).kind,
+    ).toBe('credit');
+    // Invitado reclamado dentro del plazo: suma; fuera: no.
+    const inWindow = new Date(completedAt.getTime() + 29 * 86_400_000);
+    const late = new Date(
+      completedAt.getTime() + (CLAIM_WINDOW_DAYS + 1) * 86_400_000,
+    );
+    expect(
+      decideFirstCredit(order({ completedAt, linkedAt: inWindow }), program())
+        .kind,
+    ).toBe('credit');
+    expect(
+      decideFirstCredit(order({ completedAt, linkedAt: late }), program()),
     ).toEqual({ kind: 'not_eligible', reason: 'CLAIM_WINDOW_EXPIRED' });
   });
 

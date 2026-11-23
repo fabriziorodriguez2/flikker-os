@@ -15,6 +15,7 @@ export const LOYALTY_REASONS = [
   'NOT_COMPLETED',
   'NOT_PAID',
   'GUEST_ORDER',
+  'REFUND_PENDING',
   // No suma (final)
   'TEST_ORDER',
   'ORDER_CLOSED',
@@ -34,7 +35,6 @@ export type LoyaltyReason = (typeof LOYALTY_REASONS)[number];
 export const CLAIM_WINDOW_DAYS = 30;
 
 const CLOSED = new Set(['CANCELLED', 'REJECTED', 'EXPIRED']);
-const REFUND_STATES = new Set(['REFUND_PENDING', 'REFUNDED']);
 
 export interface OrderFacts {
   status: string;
@@ -45,8 +45,14 @@ export interface OrderFacts {
   /** Productos (subtotal), en centésimos. */
   subtotalCents: number;
   discountCents: number;
-  /** Devuelto en devoluciones parciales, en centésimos. */
+  /** Devuelto en devoluciones parciales YA confirmadas, en centésimos. */
   refundedCents: number;
+  /**
+   * Cuándo se vinculó a una identidad verificada (sesión al colocar, o
+   * reclamo posterior). Null = vinculado desde el origen (o pedido anterior a
+   * la columna): el plazo de reclamo no aplica.
+   */
+  linkedAt: Date | null;
 }
 
 export interface ProgramFacts {
@@ -57,11 +63,13 @@ export interface ProgramFacts {
 }
 
 /**
- * Importe elegible: productos − descuentos − devuelto, sin envío. Una
- * devolución total (REFUND_PENDING/REFUNDED) lo deja en 0.
+ * Importe elegible: productos − descuentos − devuelto, sin envío. Solo cuenta
+ * lo devuelto CONFIRMADO: una devolución total confirmada (REFUNDED) lo deja
+ * en 0; una pendiente (REFUND_PENDING) todavía no lo cambia, porque puede
+ * rechazarse, fallar o cancelarse.
  */
 export function eligibleAmountCents(order: OrderFacts): number {
-  if (REFUND_STATES.has(order.paymentStatus)) return 0;
+  if (order.paymentStatus === 'REFUNDED') return 0;
   return Math.max(
     0,
     order.subtotalCents - order.discountCents - order.refundedCents,
@@ -70,7 +78,10 @@ export function eligibleAmountCents(order: OrderFacts): number {
 
 export type FirstDecision =
   | { kind: 'credit'; amountCents: number }
-  | { kind: 'pending'; reason: 'NOT_COMPLETED' | 'NOT_PAID' | 'GUEST_ORDER' }
+  | {
+      kind: 'pending';
+      reason: 'NOT_COMPLETED' | 'NOT_PAID' | 'GUEST_ORDER' | 'REFUND_PENDING';
+    }
   | { kind: 'not_eligible'; reason: LoyaltyReason };
 
 /**
@@ -81,15 +92,19 @@ export type FirstDecision =
 export function decideFirstCredit(
   order: OrderFacts,
   program: ProgramFacts,
-  now: Date,
 ): FirstDecision {
   if (order.test) return { kind: 'not_eligible', reason: 'TEST_ORDER' };
   if (CLOSED.has(order.status)) {
     return { kind: 'not_eligible', reason: 'ORDER_CLOSED' };
   }
-  if (REFUND_STATES.has(order.paymentStatus)) {
-    // Devuelto antes de que se acreditara (eventos desordenados): nunca suma.
+  if (order.paymentStatus === 'REFUNDED') {
+    // Devolución confirmada antes de acreditar (eventos desordenados): nunca suma.
     return { kind: 'not_eligible', reason: 'REFUNDED_BEFORE_CREDIT' };
+  }
+  if (order.paymentStatus === 'REFUND_PENDING') {
+    // Devolución pendiente: no se otorga todavía, pero tampoco se descarta.
+    // Si se rechaza o cancela (vuelve a PAID), el próximo evento la acredita.
+    return { kind: 'pending', reason: 'REFUND_PENDING' };
   }
   if (order.status !== 'COMPLETED' || !order.completedAt) {
     return { kind: 'pending', reason: 'NOT_COMPLETED' };
@@ -98,10 +113,14 @@ export function decideFirstCredit(
     return { kind: 'pending', reason: 'NOT_PAID' };
   }
   if (!order.customerId) return { kind: 'pending', reason: 'GUEST_ORDER' };
-  // O3 — Una compra vinculada después del plazo no suma retroactivamente.
-  const ageDays =
-    (now.getTime() - order.completedAt.getTime()) / (24 * 60 * 60 * 1000);
-  if (ageDays > CLAIM_WINDOW_DAYS) {
+  // O3 — El plazo es del RECLAMO de una compra de invitado: se mide entre que
+  // se completó y que se vinculó. Nunca con la hora a la que un worker procesa
+  // el evento: una compra con identidad desde el principio no vence.
+  if (
+    order.linkedAt &&
+    order.linkedAt.getTime() - order.completedAt.getTime() >
+      CLAIM_WINDOW_DAYS * 24 * 60 * 60 * 1000
+  ) {
     return { kind: 'not_eligible', reason: 'CLAIM_WINDOW_EXPIRED' };
   }
   if (!program.passActive) {
