@@ -61,6 +61,10 @@ test('diagnóstico: sin tokens, códigos ni teléfonos; distingue web y API', ()
 
 test('safeUrl quita la query (code/state)', () => {
   assert.equal(safeUrl('http://a.localhost:3100/cuenta/vuelta?code=SECRETO&state=X'), 'a.localhost:3100/cuenta/vuelta');
+  // El token de seguimiento es la llave del pedido: nunca al reporte.
+  const token = 'e6v55JFbCjEf8ln-YndQ02w1Z0f-nxejHHCLlMk7hcA';
+  assert.equal(safeUrl(`http://a.localhost:3100/pedido/${token}`), 'a.localhost:3100/pedido/[token]');
+  assert.equal(safeUrl(`http://a.localhost:3100/api/storefront/a/orders/${token}/claim/start`), 'a.localhost:3100/api/storefront/a/orders/[token]/claim/start');
 });
 
 test('Run: solo registra ids válidos y se niega a una base no autorizada', () => {

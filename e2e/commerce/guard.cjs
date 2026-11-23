@@ -103,11 +103,14 @@ function maskDigits(s) {
   return String(s).replace(/\d{6,}/g, (m) => `${'•'.repeat(m.length - 3)}${m.slice(-3)}`);
 }
 
-/** URL sin query (ahí podrían viajar code/state). */
+/**
+ * URL sin query (ahí podrían viajar code/state) y sin segmentos con forma de
+ * token (el enlace de seguimiento `/pedido/{token}` ES la llave del pedido).
+ */
 function safeUrl(u) {
   try {
     const x = new URL(u);
-    return `${x.host}${x.pathname}`;
+    return `${x.host}${x.pathname.replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g, '/[token]')}`;
   } catch {
     return '(url inválida)';
   }
