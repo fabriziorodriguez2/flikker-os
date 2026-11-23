@@ -25,6 +25,9 @@ export function publicLinks(subdomain: string, onStoreHost: boolean): Storefront
     withdrawal: `${base}/arrepentimiento`,
     withdrawalApi: `/api/storefront/${subdomain}/withdrawal`,
     recoverApi: `/api/storefront/${subdomain}/orders/recover`,
+    // C5.2 — Ingreso del comprador: solo en el host propio de la tienda (la
+    // cookie de sesión es host-only). En la ruta de desarrollo no existe.
+    buyerApi: onStoreHost ? `/api/storefront/${subdomain}/buyer` : null,
   };
 }
 
@@ -46,6 +49,8 @@ export function previewLinks(): StorefrontLinks {
     withdrawal: "/vista-previa-tienda/arrepentimiento",
     withdrawalApi: "/api/proxy/commerce/storefront/preview/withdrawal",
     recoverApi: null,
+    // La vista previa hace pedidos de prueba: nunca tiene sesión de comprador.
+    buyerApi: null,
   };
 }
 

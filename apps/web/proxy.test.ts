@@ -33,6 +33,46 @@ describe("proxy — tiendas por subdominio (C2.4)", () => {
     expect(forwarded(res, "cookie")).toBeNull();
   });
 
+  // C5.2 — Única excepción: la sesión de comprador de ESA tienda.
+  const TOKEN = "A".repeat(20) + "b_-" + "9".repeat(20); // 43 chars base64url
+  it("C5.2: deja pasar SOLO flk_store_session (con formato válido) y nada más", async () => {
+    const res = await proxy(
+      req("http://cafelaesquina.localhost:3100/checkout", {
+        cookie: `flikker_session=%7B%22accessToken%22%3A%22x%22%7D; flk_account=${TOKEN}; flk_cs=${TOKEN}; flk_store_session=${TOKEN}; otra=1`,
+      }),
+    );
+    expect(forwarded(res, "cookie")).toBe(`flk_store_session=${TOKEN}`);
+    // También en la API de la tienda (passthrough).
+    const api = await proxy(
+      req("http://cafelaesquina.localhost:3100/api/storefront/cafelaesquina/buyer/session", {
+        cookie: `flik_x=1; flk_store_session=${TOKEN}; flikker_session=y`,
+      }),
+    );
+    expect(forwarded(api, "cookie")).toBe(`flk_store_session=${TOKEN}`);
+  });
+
+  it("C5.2: cookie de comprador manipulada (formato, duplicada, enorme): no pasa ninguna", async () => {
+    for (const cookie of [
+      "flk_store_session=corta",
+      `flk_store_session=${TOKEN}x`,
+      `flk_store_session=${TOKEN.slice(0, 42)}%`,
+      `flk_store_session=${TOKEN}; flk_store_session=${"C".repeat(43)}`,
+      `flk_store_session=${"Z".repeat(5000)}`,
+      `FLK_STORE_SESSION=${TOKEN}`,
+      ` flk_store_session = ${TOKEN}; flikker_session=x`,
+    ]) {
+      const res = await proxy(req("http://cafelaesquina.localhost:3100/", { cookie }));
+      expect([cookie, forwarded(res, "cookie")]).toEqual([cookie, null]);
+    }
+  });
+
+  it("C5.2: el panel (host central) sigue recibiendo sus cookies y nunca depende de la de comprador", async () => {
+    const res = await proxy(
+      req("http://localhost:3100/mi-flikker", { cookie: `flk_account=${TOKEN}; flk_store_session=${TOKEN}` }),
+    );
+    expect(rewrittenTo(res)).toBeNull();
+  });
+
   it("el panel dentro de un host de tiendas no existe (queda dentro de /tienda/{sub})", async () => {
     for (const path of ["/dashboard", "/login", "/api/proxy/commerce/catalog/products", "/vista-previa-tienda"]) {
       const res = await proxy(req(`http://cafelaesquina.localhost:3100${path}`));

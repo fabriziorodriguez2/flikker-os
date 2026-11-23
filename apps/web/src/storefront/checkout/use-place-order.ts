@@ -32,7 +32,8 @@ export function usePlaceOrder(endpoint: string) {
       try {
         const res = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.current.key },
+          // `x-flikker-csrf`: la tienda solo acepta pedidos con sesión desde su propio origen (C5.2).
+          headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.current.key, "x-flikker-csrf": "1" },
           credentials: "same-origin",
           cache: "no-store",
           body: signature,

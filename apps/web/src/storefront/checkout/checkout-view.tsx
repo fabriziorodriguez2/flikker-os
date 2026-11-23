@@ -20,7 +20,6 @@ import {
   Search,
   ShoppingBag,
   Store,
-  UserRound,
 } from "lucide-react";
 import type {
   CheckoutAddressResult,
@@ -54,6 +53,7 @@ import { termsText } from "./terms";
 import { canConfirm, paymentLabel } from "./place-order";
 import { OrderReceipt } from "./order-receipt";
 import { usePlaceOrder, type PlaceState } from "./use-place-order";
+import { BuyerLogin, localPhone, useBuyerSession } from "./buyer-login";
 
 const DeliveryMap = dynamic(() => import("./delivery-map"), {
   ssr: false,
@@ -98,7 +98,8 @@ function NoticeList({ items, tone = "warn" }: { items: CheckoutNotice[]; tone?: 
 function Stepper({ step, maxReached, fulfillment, go }: { step: StepNumber; maxReached: StepNumber; fulfillment: FulfillmentMode | null; go: (n: StepNumber) => void }) {
   return (
     <nav aria-label="Pasos de la compra">
-      <ol className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:gap-2">
+      {/* En celular se desplaza en horizontal: enfocable para poder desplazarlo con el teclado. */}
+      <ol tabIndex={0} className="flex items-center gap-1.5 overflow-x-auto pb-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)] sm:gap-2">
         {STEPS.map(({ n }) => {
           const current = n === step;
           const done = n < step || n <= maxReached;
@@ -139,66 +140,6 @@ function Stepper({ step, maxReached, fulfillment, go }: { step: StepNumber; maxR
         })}
       </ol>
     </nav>
-  );
-}
-
-/** Mi Flikker, opcional: precarga nombre y celular. Comprar como invitado siempre está disponible. */
-function MiFlikkerBox({ storeName, onUse }: { storeName: string; onUse: (data: { name: string | null; phone: string }) => void }) {
-  const [account, setAccount] = useState<{ name: string | null; phone: string } | null | undefined>(undefined);
-  const [used, setUsed] = useState(false);
-  const load = useCallback(
-    () =>
-      fetch("/api/mi-flikker/account", { credentials: "same-origin", cache: "no-store" })
-        .then(async (res) => setAccount(res.ok ? ((await res.json()) as { name: string | null; phone: string }) : null))
-        .catch(() => setAccount(null)),
-    [],
-  );
-  useEffect(() => {
-    // La sesión de Mi Flikker es una cookie httpOnly: solo el servidor sabe si existe.
-    void load();
-  }, [load]);
-
-  return (
-    <section aria-labelledby="mi-flikker-title" className="rounded-[18px] bg-[var(--sf-accent)]/[0.07] p-4 ring-1 ring-[var(--sf-accent)]/20">
-      <h3 id="mi-flikker-title" className="flex items-center gap-2 text-[15px] font-semibold">
-        <UserRound className="h-4 w-4 text-[var(--sf-accent)]" aria-hidden="true" />
-        ¿Tenés Mi Flikker?
-      </h3>
-      {account ? (
-        <div className="mt-1.5 grid gap-2 text-[14px] text-[#3d3731]">
-          <p>
-            Iniciaste sesión{account.name ? ` como ${account.name}` : ""}. Tus compras en {storeName} van a poder sumar a tus beneficios.
-          </p>
-          <button
-            type="button"
-            className={`${secondary} justify-self-start bg-[var(--sf-surface)]`}
-            onClick={() => {
-              onUse(account);
-              setUsed(true);
-            }}
-          >
-            {used ? <Check className="h-4 w-4" aria-hidden="true" /> : null}
-            {used ? "Datos cargados" : "Usar mis datos de Mi Flikker"}
-          </button>
-        </div>
-      ) : (
-        <div className="mt-1.5 grid gap-2 text-[14px] text-[#3d3731]">
-          <p>Iniciá sesión y esta compra va a poder sumar a tus beneficios en {storeName}. Es opcional: también podés seguir como invitado.</p>
-          <div className="flex flex-wrap gap-2">
-            <a href="/mi-flikker" target="_blank" rel="noopener" className={`${secondary} bg-[var(--sf-surface)]`}>
-              Iniciar sesión o registrarme
-              <span className="sr-only">(se abre en otra pestaña)</span>
-            </a>
-            {account === null ? (
-              <button type="button" onClick={() => void load()} className="h-11 px-2 text-[14px] font-semibold underline-offset-2 hover:underline">
-                Ya inicié sesión
-              </button>
-            ) : null}
-          </div>
-        </div>
-      )}
-      <p className="mt-2 text-[12.5px] text-[#6b645c]">Todavía no se acreditan sellos ni puntos por compras online.</p>
-    </section>
   );
 }
 
@@ -374,6 +315,19 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
   const busy = enabled && !fresh && status !== "error";
   const currency = quote?.currency ?? store.currency;
   const placement = usePlaceOrder(links.checkoutPlace);
+  // C5.2 — Sesión de comprador de esta tienda (solo en su host propio). Si ya
+  // existía al entrar, precarga una vez y solo los campos vacíos.
+  const buyerSession = useBuyerSession(links.buyerApi, (b) =>
+    setForm((f) => ({
+      ...f,
+      buyer: {
+        ...f.buyer,
+        name: f.buyer.name.trim() ? f.buyer.name : (b.name ?? ""),
+        phone: f.buyer.phone.trim() ? f.buyer.phone : localPhone(b.phoneE164),
+        email: f.buyer.email.trim() ? f.buyer.email : (b.email ?? ""),
+      },
+    })),
+  );
 
   if (placement.state.status === "placed") {
     return <OrderPlaced order={placement.state.order} store={store} links={links} />;
@@ -472,13 +426,31 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
 
             {step === 1 ? (
               <div className="mt-4 grid gap-4">
-                {quote?.loyalty.offered ? (
-                  <MiFlikkerBox
+                {links.buyerApi ? (
+                  <BuyerLogin
+                    buyerApi={links.buyerApi}
                     storeName={store.name}
-                    onUse={(acc) => set({ buyer: { ...form.buyer, name: acc.name ?? form.buyer.name, phone: acc.phone } })}
+                    onlineStamps={Boolean(quote?.loyalty.onlineStamps)}
+                    session={buyerSession}
+                    onIdentified={(b) =>
+                      // Precarga sin pisar lo que el comprador ya escribió; todo sigue editable.
+                      set({
+                        buyer: {
+                          ...form.buyer,
+                          name: form.buyer.name.trim() ? form.buyer.name : (b.name ?? ""),
+                          phone: form.buyer.phone.trim() ? form.buyer.phone : localPhone(b.phoneE164),
+                          email: form.buyer.email.trim() ? form.buyer.email : (b.email ?? ""),
+                        },
+                      })
+                    }
+                    onLoggedOut={() => undefined}
                   />
                 ) : null}
-                <p className="text-[14px] text-[#5e574f]">Comprás como invitado: solo necesitamos cómo llamarte y un celular para coordinar el pedido.</p>
+                <p className="text-[14px] text-[#5e574f]">
+                  {buyerSession.state.status === "identified"
+                    ? "Datos de contacto de este pedido: podés cambiarlos (por ejemplo, si lo retira otra persona)."
+                    : "Comprás como invitado: solo necesitamos cómo llamarte y un celular para coordinar el pedido."}
+                </p>
                 <div className="grid gap-1.5">
                   <label htmlFor={`${id}-name`} className="text-[14px] font-semibold">
                     Nombre

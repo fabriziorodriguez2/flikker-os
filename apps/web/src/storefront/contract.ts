@@ -247,6 +247,8 @@ export interface StorefrontLinks {
   withdrawalApi: string;
   /** C3.4 — Recuperar el enlace (solo tienda pública). */
   recoverApi: string | null;
+  /** C5.2 — Ingreso con Mi Flikker (OTP). Null en la vista previa y fuera del host de la tienda. */
+  buyerApi?: string | null;
 }
 
 export const trackHref = (links: StorefrontLinks, token: string) => links.trackTemplate.replace("{token}", encodeURIComponent(token));
@@ -424,7 +426,8 @@ export interface CheckoutQuote {
   warnings: CheckoutNotice[];
   blockers: CheckoutNotice[];
   legal: { withdrawal: WithdrawalRight; cancellation: string };
-  loyalty: { offered: boolean };
+  /** `onlineStamps` (C5.2): las compras online suman sellos en Flikker Pass. */
+  loyalty: { offered: boolean; onlineStamps?: boolean };
 }
 
 export interface CheckoutAddressResult {

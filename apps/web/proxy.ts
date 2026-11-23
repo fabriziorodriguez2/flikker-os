@@ -7,6 +7,7 @@ import {
   resolveStoreHost,
   storeRewritePath,
 } from '@/src/storefront/host';
+import { filterStoreCookies } from '@/src/storefront/store-cookies';
 
 /** Lo pone SOLO este proxy al reescribir un host de tiendas (ver storefront/data.ts). */
 const STORE_HOST_HEADER = 'x-flikker-storefront';
@@ -96,11 +97,14 @@ function forwardHeaders(request: NextRequest, cookieOverride?: string) {
  *  - El host sale SOLO del encabezado `Host` (no de `X-Forwarded-Host`).
  *  - Todo lo que no es de la tienda (panel, login, /api del panel) queda en
  *    404, porque se reescribe dentro de `/tienda/{sub}`.
- *  - Sin cookies hacia adentro: la tienda nunca ve una sesión del panel.
+ *  - Cookies hacia adentro: SOLO la sesión de comprador de la tienda
+ *    (C5.2, `filterStoreCookies`). Nunca la del panel, Mi Flikker o check-in.
  */
 function storefrontResponse(request: NextRequest, subdomain: string) {
   const headers = new Headers(request.headers);
+  const storeCookies = filterStoreCookies(request.headers.get('cookie'));
   headers.delete('cookie');
+  if (storeCookies) headers.set('cookie', storeCookies);
   headers.delete(STORE_HOST_HEADER);
   const { pathname, search } = request.nextUrl;
   if (isPassthroughPath(pathname)) {

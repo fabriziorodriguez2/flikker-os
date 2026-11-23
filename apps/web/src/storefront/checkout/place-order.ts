@@ -64,6 +64,10 @@ export function placeFailure(status: number, body: { code?: string; message?: st
   if (code === "IDEMPOTENCY_KEY_REUSED") {
     return { code, requote: true, retryable: false, message: "Revisá tu pedido y confirmá otra vez." };
   }
+  if (code === "BUYER_SESSION_INVALID") {
+    // C5.2 — Nunca se coloca como invitado en silencio: el comprador decide.
+    return { code, requote: false, retryable: false, message: "Tu sesión en esta tienda venció. Ingresá de nuevo o seguí como invitado." };
+  }
   if (code === "TOO_MANY_PENDING") {
     return { code, requote: false, retryable: false, message: serverMessage ?? "Ya tenés pedidos esperando respuesta en esta tienda." };
   }
