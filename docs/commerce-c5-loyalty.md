@@ -892,3 +892,153 @@ Todo lo demás (`flk_account`, panel, `flk_cs`) se sigue borrando. Los tests del
 - **Dónde vive:** en el seguimiento (`/pedido/{token}`), que ya es privado. Hay que sumar el límite por IP y por pedido.
 - **Bloqueante:** el envío real de OTP, porque el reclamo manda un código al celular del pedido. Hasta validar el proveedor, solo en modo simulado.
 - **Decisión abierta:** si quien ya tiene sesión de tienda (C5.2/C5.3) puede reclamar sin código cuando el celular verificado de su cuenta es el del pedido. El contacto de un regalo no es el comprador (§3.4.5).
+
+---
+
+## 20. C5.4 — Implementado: reclamar compras hechas como invitado
+
+Quien compró como invitado puede sumar después su pedido a Mi Flikker desde el seguimiento. Recibe el sello si la compra cumple las reglas de C5.1. Nadie puede quedarse con un pedido ajeno, porque hacen falta el enlace privado **y** un código enviado al celular que quien compró declaró como suyo al comprar.
+
+### 20.1 Auditoría: comprador y destinatario (antes de C5.4)
+
+El pedido tenía un solo bloque de contacto (`buyer_name`, `buyer_phone_e164`, `buyer_email`), sin distinguir comprador de destinatario:
+
+| Concepto | Antes de C5.4 |
+|---|---|
+| Persona que compra | No existía como dato separado |
+| Teléfono del comprador | Solo `buyer_phone_e164`, el "celular para coordinar tu pedido" |
+| Quién recibe o retira | El mismo bloque (desde C5.2, la UI sugería cambiarlo "si lo retira otra persona") |
+| Teléfono de entrega | No existía; la entrega solo guarda dirección, apartamento e instrucciones |
+| Enlace de seguimiento | Se recupera con número de pedido + contacto, así que el destinatario puede tenerlo |
+
+Conclusión: ni `buyer_phone_e164` ni tener el enlace prueban haber comprado.
+
+### 20.2 Cambio mínimo en el modelo (migración `20261225090000_commerce_order_claims`)
+
+- **`commerce_orders.ordered_for`:** `SELF` ("para mí") u `OTHER` ("para otra persona"); `NULL` en pedidos anteriores.
+- **`commerce_orders.purchaser_phone_e164`:** el celular que quien compra declaró como **suyo**.
+  - Con `SELF`, es el de contacto.
+  - Con `OTHER`, es el campo opcional "Tu celular"; sin él, queda `NULL`.
+  - Con sesión de comprador (C5.2/C5.3), es el celular verificado de la cuenta.
+- **Garantías en la base:**
+  - CHECK de coherencia (`SELF` exige celular; formato E.164);
+  - **trigger** que impide cambiar `ordered_for` y `purchaser_phone_e164` una vez creado el pedido: ni el reclamo ni el panel pueden reemplazar al comprador.
+- **`flikker_account_verifications.order_id`:** el código queda atado a un pedido. Un CHECK impide `store_id` y `order_id` a la vez.
+- **`commerce_order_claims`:** el comprobante.
+  - Una fila por pedido (`order_id` UNIQUE), inmutable (trigger).
+  - Guarda cuenta, cliente, celular verificado, `RC-XXXXXXXX` y fecha.
+- **Pedidos existentes:** siguen válidos (nulos). El checkout de invitado no cambió de pasos y la cuenta sigue siendo opcional.
+
+### 20.3 Checkout
+
+- **"¿Para quién es el pedido?"** con "Para mí" preseleccionado. El celular dice "Tu celular" y aclara qué elegir si es para otra persona.
+- **"Para otra persona":** nombre y celular pasan a ser de quien recibe o retira, y aparece "Tu celular (opcional)": "te mandamos el código a este número (nunca al de quien recibe)".
+- El resumen muestra "Para otra persona" y "Tu celular" cuando corresponde.
+- **Riesgo residual por decisión de producto:** si alguien compra un regalo sin cambiar "Para mí" y escribe el celular del destinatario, el destinatario podría reclamar ese sello. Se mitiga con la etiqueta y la ayuda. Obligar a elegir agregaría un paso a todos los compradores.
+
+### 20.4 Flujo (`/public/stores/{sub}/orders/{token}/claim`)
+
+1. **`GET claim`:** resuelve el pedido como el seguimiento (hash del token + tienda; inválido, de otra tienda o de prueba = 404). Devuelve uno de estos estados:
+
+   | Estado | Cuándo |
+   |---|---|
+   | `AVAILABLE` | Se puede reclamar. Incluye el celular enmascarado y si ya está completo |
+   | `LINKED` | Ya está vinculado. Muestra el estado del sello, sin decir a quién |
+   | `EXPIRED` | Pasaron más de 30 días desde `completedAt` |
+   | `NOT_ELIGIBLE` | `CLOSED`, `LEGACY` o `NO_PURCHASER_PHONE` |
+   | `UNAVAILABLE` | Sin envío de códigos. El enlace se valida igual |
+
+2. **`POST claim/start {confirm: true}`:** confirmación explícita.
+   - El código va **solo** a `purchaser_phone_e164`. El cuerpo no acepta un teléfono: cualquier campo extra da 400.
+   - Límites:
+     - por IP: 5 cada 10 minutos;
+     - por pedido: 5 por hora (429);
+     - por teléfono: 5 por hora, en silencio (misma respuesta).
+3. **`POST claim/confirm {code}`:**
+   - verifica el código del pedido; `CODE_INVALID` o `CODE_EXPIRED` (vencido o agotado);
+   - en una transacción:
+     1. pedido `FOR UPDATE` y relectura;
+     2. estado y plazo con la hora de **la confirmación**;
+     3. el celular verificado tiene que ser el declarado;
+     4. cuenta (`ON CONFLICT`) y `Customer` (`resolveBuyerCustomer`: mismo lock y reglas de C5.2);
+     5. vínculo condicional (`customer_id IS NULL AND flikker_account_id IS NULL`), `buyer_linked_at`;
+     6. comprobante;
+     7. evento `buyer_linked` en el outbox.
+4. **Después:** `reconcileOrder` inmediato para mostrar el resultado.
+   - Si falla o el proceso se cae, el worker procesa `buyer_linked` (está en `LOYALTY_TRIGGER_EVENTS`) y acredita igual.
+   - Vincular no es acreditar: la respuesta trae el comprobante y, aparte, el estado del sello.
+
+**Regalos:**
+- "Para otra persona" sin celular propio → `NOT_ELIGIBLE`. Nunca se manda un código al destinatario.
+- Con celular propio → el código va a quien compró. El nombre y el email del pedido (que son del destinatario) no se copian a su cliente.
+
+**Pedidos anteriores a C5.4:** no se reclaman solos. La UI explica por qué y propone escribirle al comercio con el número de pedido. No se inventa ninguna verificación.
+
+### 20.5 OTP
+
+Es el mismo mecanismo endurecido (`verifyScoped`) con un tercer ámbito:
+- Mi Flikker: `store_id` y `order_id` nulos;
+- login de tienda: `store_id`;
+- reclamo: `order_id`.
+
+La verificación exige el ámbito exacto: el código de login no sirve para reclamar, y el de reclamo no abre sesión ni sirve para otro pedido. El envío es el simulado (`COMMERCE_BUYER_OTP_MODE=simulated`), que en producción está siempre apagado: **el reclamo no existe en producción hasta validar el proveedor**.
+
+### 20.6 Fidelización (C5.1, sin cambios en el motor)
+
+- Un invitado completado y pagado queda `PENDING` / `GUEST_ORDER`, a la espera del vínculo.
+- El vínculo dispara la reevaluación. El sello se acredita si se cumplen las reglas de siempre: un sello por día con visitas, configuración guardada al completar, mínimo, reembolsos, pruebas e idempotencia.
+- **Resultados verificados:**
+
+  | Caso | Resultado |
+  |---|---|
+  | Completado y pagado, después reclamado | `CREDITED`, una sola vez aunque el outbox también lo procese |
+  | Reclamado antes de completarse | `PENDING` / `NOT_COMPLETED`; se acredita al completarse |
+  | Reembolsado antes del reclamo | Se vincula; `NOT_ELIGIBLE` / `REFUNDED_BEFORE_CREDIT` |
+  | Caída entre vincular y evaluar | El worker lo acredita por `buyer_linked` |
+  | Plazo vencido entre el inicio y la confirmación | 409 `EXPIRED`; no se vincula |
+
+### 20.7 Seguimiento (tienda)
+
+- Bloque "Sumá esta compra a Mi Flikker", solo en el host real de la tienda (nunca en la vista previa ni para pedidos de prueba). Las acciones tienen CSRF (`x-flikker-csrf` + `Origin`).
+- **Estados en pantalla:**
+  - disponible;
+  - confirmación con el celular enmascarado;
+  - "Verificá tu celular";
+  - código incorrecto;
+  - código vencido, con "Pedir otro código";
+  - "¡Listo!", con sello acreditado o "pendiente de completarse";
+  - ya vinculada;
+  - plazo finalizado;
+  - no verificable, con su alternativa.
+- No promete un sello que no corresponde; ofrece "Ir a Mi Flikker" (de `MI_FLIKKER_ORIGIN`).
+- `next dev` ya no registra URLs con token de seguimiento (`/pedido/{token}`, `/orders/{token}`), que es la llave del pedido. Ese registro existía desde C3.4.
+
+### 20.8 Pruebas
+
+- **API** (`order-claim.integration.spec.ts`, 22 tests contra Postgres):
+  - el modelo y su trigger;
+  - flujo completo y sello;
+  - caída entre vínculo y sello, y reintento tras una falla de la API;
+  - regalo sin y con celular propio, y el destinatario con su propio código;
+  - pedido anterior a C5.4;
+  - token inválido, número de pedido, otra tienda y pedido de prueba;
+  - teléfono en el cuerpo (400);
+  - ya vinculado;
+  - código incorrecto, vencido, agotado, de login de tienda, de Mi Flikker o de otro pedido;
+  - límites por pedido y por teléfono;
+  - 10 confirmaciones simultáneas;
+  - dos pedidos del mismo comprador a la vez;
+  - plazo (incluido el vencimiento entre el inicio y la confirmación);
+  - reembolso y cancelado;
+  - sesión de otra persona o revocada;
+  - aislamiento entre negocios;
+  - sin envío.
+- **Web:** checkout (para quién, celular propio), bloque del seguimiento (estados, sin prometer sellos, sin datos completos) y rutas (host, CSRF, token).
+- **Recorrido** `e2e/commerce/walkthrough-c54.cjs`, escritorio y celular: invitado → el comercio completa y cobra → seguimiento → código simulado → vínculo → sello; regalo sin y con celular propio; ya vinculada; axe en cada estado.
+
+### 20.9 Para C5.5 (Mi Flikker → Compras)
+
+- La pestaña puede listar los pedidos con `flikker_account_id` de la cuenta, vinculados al comprar (C5.2/C5.3) o reclamados (C5.4, con el `receipt` del comprobante).
+- El enlace al seguimiento necesita el token: se deriva en el servidor (`trackingToken(orderId, version)`) solo para pedidos de la propia cuenta, sin guardarlo.
+- El estado del sello por pedido ya está en `commerce_loyalty_credits`.
+- Pendiente de decidir: si se muestran pedidos de otros negocios en una sola lista (como Premios) o agrupados por lugar.
