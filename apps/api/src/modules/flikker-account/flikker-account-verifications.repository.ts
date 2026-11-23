@@ -27,57 +27,18 @@ export interface StartResult {
 export class FlikkerAccountVerificationsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async start(phoneE164: string, now: Date = new Date()): Promise<StartResult> {
-    const cooldownStart = new Date(
-      now.getTime() - VERIFICATION_RESEND_COOLDOWN_SECONDS * 1000,
-    );
-    const recent = await this.prisma.flikkerAccountVerification.findFirst({
-      where: { phoneE164, createdAt: { gt: cooldownStart } },
-      select: { id: true },
-    });
-    if (recent) return { code: null, sent: false };
-
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    await this.prisma.flikkerAccountVerification.create({
-      data: {
-        phoneE164,
-        codeHash: hashCode(code),
-        expiresAt: new Date(now.getTime() + VERIFICATION_TTL_MINUTES * 60_000),
-      },
-    });
-    return { code, sent: true };
+  /** Código de Mi Flikker (host central). Nunca sirve en una tienda. */
+  start(phoneE164: string, now: Date = new Date()): Promise<StartResult> {
+    return this.issue(phoneE164, null, now);
   }
 
-  async verify(
-    phoneE164: string,
-    code: string,
-    now: Date = new Date(),
-  ): Promise<boolean> {
-    const record = await this.prisma.flikkerAccountVerification.findFirst({
-      // C5.2 — Solo códigos de Mi Flikker: uno pedido en una tienda no sirve acá.
-      where: { phoneE164, consumedAt: null, storeId: null },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, codeHash: true, expiresAt: true, attempts: true },
-    });
-
-    if (!record) return false;
-    if (record.expiresAt <= now) return false;
-    if (record.attempts >= VERIFICATION_MAX_ATTEMPTS) return false;
-
-    const matches = record.codeHash === hashCode(code);
-    if (!matches) {
-      await this.prisma.flikkerAccountVerification.update({
-        where: { id: record.id },
-        data: { attempts: { increment: 1 } },
-      });
-      return false;
-    }
-
-    await this.prisma.flikkerAccountVerification.update({
-      where: { id: record.id },
-      data: { attempts: { increment: 1 }, consumedAt: now },
-    });
-    return true;
+  /**
+   * Verifica un código de Mi Flikker. Usa exactamente el mismo mecanismo
+   * endurecido que la tienda (`verifyScoped`), limitado a `store_id IS NULL`:
+   * un código pedido en una tienda nunca abre la sesión global.
+   */
+  verify(phoneE164: string, code: string, now: Date = new Date()) {
+    return this.verifyScoped(phoneE164, null, code, now);
   }
 
   // ── C5.2 — Login de comprador en una tienda ───────────────────────────────
@@ -87,14 +48,33 @@ export class FlikkerAccountVerificationsRepository {
    * teléfono), pero el código queda atado a la tienda. Los límites por tienda
    * y por hora los aplica `BuyerAuthService` antes de llamar acá.
    */
-  async startForStore(
+  startForStore(
     phoneE164: string,
     storeId: string,
     now: Date = new Date(),
   ): Promise<StartResult> {
+    return this.issue(phoneE164, storeId, now);
+  }
+
+  /** Verifica un código pedido en ESA tienda. */
+  verifyForStore(
+    phoneE164: string,
+    storeId: string,
+    code: string,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    return this.verifyScoped(phoneE164, storeId, code, now);
+  }
+
+  private async issue(
+    phoneE164: string,
+    storeId: string | null,
+    now: Date,
+  ): Promise<StartResult> {
     const cooldownStart = new Date(
       now.getTime() - VERIFICATION_RESEND_COOLDOWN_SECONDS * 1000,
     );
+    // La espera entre envíos es por teléfono, sin importar el ámbito.
     const recent = await this.prisma.flikkerAccountVerification.findFirst({
       where: { phoneE164, createdAt: { gt: cooldownStart } },
       select: { id: true },
@@ -113,19 +93,21 @@ export class FlikkerAccountVerificationsRepository {
   }
 
   /**
-   * Verificación endurecida para la tienda:
-   *  - solo el último código vigente de ESA tienda;
+   * Único mecanismo de verificación (Mi Flikker y tiendas):
+   *  - solo el último código vigente de ESE ámbito (`store_id` exacto, o
+   *    `NULL` para Mi Flikker);
    *  - el intento se reserva ANTES de comparar, con una escritura condicional
    *    (`attempts < MAX`): N intentos en paralelo nunca superan el máximo;
    *  - comparación en tiempo constante;
    *  - consumo condicional (`consumed_at IS NULL`): dos confirmaciones
-   *    simultáneas con el código correcto → solo una gana.
+   *    simultáneas con el código correcto → solo una gana, y un código usado
+   *    nunca vuelve a servir.
    */
-  async verifyForStore(
+  private async verifyScoped(
     phoneE164: string,
-    storeId: string,
+    storeId: string | null,
     code: string,
-    now: Date = new Date(),
+    now: Date,
   ): Promise<boolean> {
     if (!/^\d{6}$/.test(code)) return false;
     const record = await this.prisma.flikkerAccountVerification.findFirst({
