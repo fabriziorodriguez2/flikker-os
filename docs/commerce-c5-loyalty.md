@@ -680,3 +680,95 @@ C5.1 acredita cualquier pedido con `commerce_orders.customer_id` de un cliente v
    - el cambio del proxy para dejar pasar solo `flk_store_session`/`flk_store_auth` (§2.3), con sus tests primero;
    - la tabla `commerce_buyer_sessions` (§5);
    - un modo simulado del envío de OTP para tests y desarrollo local.
+
+---
+
+## 18. C5.2 — Implementado: login del comprador en la tienda (OTP)
+
+### 18.1 Sesión y cookie
+
+- **`CommerceBuyerSession`:** una sesión por tienda. Distinta de la de Mi Flikker: el login en la tienda nunca crea `FlikkerAccountSession`. El token tiene 32 bytes aleatorios (base64url, 43 caracteres) y en la base solo se guarda su SHA-256. Vence a los 30 días y se puede revocar (`revoke_reason`).
+- **`flk_store_session`:** cookie host-only del subdominio (sin `Domain`), `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS o producción. En desarrollo, `{sub}.localhost` sobre HTTP funciona sin aflojar nada en producción.
+- **Dónde existe:** solo en el host real de la tienda. Las rutas `/api/storefront/{sub}/buyer/*` exigen que el `Host` sea esa tienda; desde el panel, la vista previa u otra tienda responden 404.
+- **El token no toca el navegador:** lo intercambia el route handler del servidor, nunca viaja en el cuerpo ni en el HTML (verificado con Playwright).
+- **Validación en cada operación:** la API resuelve la tienda por subdominio (publicada) y exige que la sesión sea de esa tienda.
+
+### 18.2 Proxy
+
+`filterStoreCookies` deja pasar a los hosts de tienda **solo** `flk_store_session`, con nombre exacto, formato de token y una sola vez (si llega duplicada, no pasa ninguna). La del panel, `flk_account` y `flk_cs` se siguen borrando. `flk_store_auth` queda para C5.3.
+
+Tests:
+- primero el proxy, con cookies manipuladas, duplicadas, enormes o con mayúsculas;
+- después los route handlers, con hosts inválidos y `X-Forwarded-Host` falsificado.
+
+### 18.3 CSRF
+
+Además de `SameSite=Lax`, toda acción con sesión exige:
+- el encabezado propio `x-flikker-csrf: 1`;
+- un `Origin` igual al host de la tienda.
+
+Aplica a pedir y confirmar el código, cerrar sesión y confirmar el pedido. Sin cookie de sesión, confirmar un pedido como invitado sigue igual.
+
+### 18.4 OTP
+
+- Reutiliza `FlikkerAccountVerification`, con `store_id`: un código pedido en una tienda solo sirve en esa tienda, y Mi Flikker ahora solo acepta sus propios códigos (`store_id IS NULL`).
+- **Verificación endurecida** (`verifyForStore`):
+  - el intento se reserva con una escritura condicional, así 12 intentos en paralelo nunca pasan de 5;
+  - comparación en tiempo constante;
+  - consumo condicional: dos confirmaciones simultáneas dan una sola sesión.
+- **Límites:**
+
+  | Por | Límite |
+  |---|---|
+  | IP (throttler) | 5 pedidos de código y 10 confirmaciones cada 10 min |
+  | Teléfono | 60 s entre envíos y 5 por hora, en silencio: misma respuesta |
+  | Tienda | 60 cada 10 min, con 429 genérico |
+
+- **Anti-enumeración:** misma respuesta para cualquier celular; mismo rechazo para un código equivocado, vencido, usado o agotado.
+- **Envío:**
+  - modos `off` (por defecto) y `simulated` (`COMMERCE_BUYER_OTP_MODE`); con `NODE_ENV=production` siempre es `off`;
+  - el simulado guarda el código en memoria y, en local, en `COMMERCE_OTP_SIMULATED_OUTBOX`; nunca lo escribe en logs ni manda mensajes.
+- **Bloqueante para producción:** el proveedor de WhatsApp actual no está validado para autenticación (entrega, latencia, plantillas de OTP). Hasta validarlo, el login no existe en producción y la compra como invitado sigue disponible.
+
+### 18.5 Vínculo con el pedido
+
+En `OrderPlacementService.place`, dentro de la misma transacción:
+- `findBuyerSession` valida la sesión de esa tienda;
+- `resolveBuyerCustomer` resuelve el `Customer`:
+  1. el ya vinculado a la cuenta;
+  2. los del mismo teléfono **verificado** sin cuenta, que se vinculan;
+  3. si no hay ninguno, uno nuevo con `origin = 'commerce'`;
+- un lock por negocio y teléfono evita clientes duplicados con colocaciones simultáneas;
+- se guardan `customer_id`, `flikker_account_id` y `buyer_linked_at`.
+
+Reglas que se mantienen:
+- El teléfono del formulario es solo el contacto: nunca decide la identidad.
+- Una sesión inválida al confirmar responde `401 BUYER_SESSION_INVALID`; nunca se coloca como invitado en silencio.
+- Los pedidos de prueba nunca se vinculan.
+
+### 18.6 Carrito público local
+
+`PUBLIC_CART_ENABLED` sigue en `false`. Para probar compras reales en un entorno **local** aislado, `COMMERCE_LOCAL_PUBLIC_CART=1` habilita el carrito público; con `NODE_ENV=production` se ignora siempre. El login de comprador también depende de él.
+
+### 18.7 Tienda
+
+- El checkout muestra "Ingresar con Mi Flikker" (opcional) → celular → código → estado identificado, con nombre, celular enmascarado y "Cerrar sesión".
+- Precarga solo los campos vacíos; todo sigue editable, por ejemplo si retira otra persona.
+- La cotización informa si la compra suma un sello (`loyalty.onlineStamps`).
+- **Reemplaza el `MiFlikkerBox` de C3**, que no funcionaba en una tienda real: llamaba a `/api/mi-flikker/account` desde el subdominio, donde esa ruta no existe y las cookies se borran.
+
+### 18.8 Variables nuevas (solo local o tests)
+
+| Variable | Valores |
+|---|---|
+| `COMMERCE_BUYER_OTP_MODE` | `off` \| `simulated` |
+| `COMMERCE_OTP_SIMULATED_OUTBOX` | Ruta de archivo local |
+| `COMMERCE_LOCAL_PUBLIC_CART` | `1` |
+
+### 18.9 Para C5.3 ("Continuar con Mi Flikker")
+
+- habilitar `flk_store_auth` en `filterStoreCookies`, para `state` y `code_verifier`, con su test;
+- tabla `commerce_buyer_auth_codes` (§5) y la pantalla `/mi-flikker/conectar` en el host central;
+- reutilizar `BuyerAuthService` para emitir la sesión de tienda a partir de la cuenta de la sesión global, sin OTP;
+- la vuelta, con un route handler del servidor en la tienda (patrón de C4.1); el código no debe aparecer en el HTML;
+- el envío real de OTP sigue bloqueante para producción; C5.3 no lo necesita para quien ya tiene sesión en Mi Flikker.

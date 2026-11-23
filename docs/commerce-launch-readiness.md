@@ -10,7 +10,7 @@ Estado al cierre de C3.5 (2026-11-17), rama local `commerce/c1` (sin push ni mer
 
 | Orden | Fase | Estado |
 |---|---|---|
-| 1 | **C5** — Commerce + Mi Flikker + fidelización | C5.1 hecho (acreditación y reversión de sellos). Siguiente: C5.2. [commerce-c5-loyalty.md](commerce-c5-loyalty.md) |
+| 1 | **C5** — Commerce + Mi Flikker + fidelización | C5.1 (sellos) y C5.2 (login de comprador por OTP, simulado) hechos. Siguiente: C5.3. [commerce-c5-loyalty.md](commerce-c5-loyalty.md) |
 | 2 | **C6** — Descuentos, promociones y canjes de recompensas en compras online | Pendiente |
 | 3 | **C7** — Analytics y métricas comerciales | Pendiente |
 | 4 | **C8** — Commerce + Intelligence y Autopilot | Pendiente |
@@ -74,7 +74,7 @@ Nada de esto se hizo. Cada paso necesita tu OK explícito.
 
 | Ítem | Detalle |
 |---|---|
-| **Migraciones** | 17 migraciones de Commerce, en orden: `20261119090000_commerce_c1_store_setup` → `20261222090000_commerce_loyalty` (ver §5). Todas aditivas salvo los CHECK de `20261220090100`, que fallan si ya hubiera filas incoherentes (en producción no hay pedidos). Se aplican con `prisma migrate deploy` contra una **copia** primero. |
+| **Migraciones** | 19 migraciones de Commerce, en orden: `20261119090000_commerce_c1_store_setup` → `20261223100000_commerce_buyer_sessions` (ver §5). Todas aditivas salvo los CHECK de `20261220090100`, que fallan si ya hubiera filas incoherentes (en producción no hay pedidos). Se aplican con `prisma migrate deploy` contra una **copia** primero. |
 | **Rollback** | Las migraciones no tienen `down` automático. Plan: (1) backup/PITR inmediatamente antes; (2) Commerce queda apagado por negocio (`CommerceStore.status`), así que las tablas nuevas sin uso no afectan al resto; (3) si hay que revertir, restaurar o bajar tablas `commerce_*` con un script revisado. Los CHECK se pueden quitar con `ALTER TABLE … DROP CONSTRAINT`. |
 | **Variables de entorno (API)** | Obligatorias para vender: `COMMERCE_TRACKING_SECRET` (32+), `COMMERCE_STORE_DOMAIN`, `COMMERCE_TRACKING_BASE_URL`, `COMMERCE_STORAGE_PROVIDER=supabase` + `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / buckets / `SUPABASE_STORAGE_ENVIRONMENT`, `STOREFRONT_PROXY_KEY`, `GEOAPIFY_API_KEY`. Para emails reales, `COMMERCE_EMAIL_PROVIDER=resend` (con su clave). **Nunca** `COMMERCE_PAYMENTS_SIMULATED` (la API no arranca si está en producción). |
 | **Variables de entorno (web)** | `API_URL`, `STOREFRONT_PROXY_KEY` (la misma), `NEXT_PUBLIC_MAP_STYLE_URL` |
@@ -136,6 +136,8 @@ Sin esto **no** se activan compras públicas.
 | `20261220090100_commerce_status_consistency` | CHECK (estado/modalidad, completado/pagado) |
 | `20261221090000_commerce_mp_accounts` | Aditiva: cuentas de Mercado Pago (tokens cifrados), states OAuth, referencias de cobro opcionales en `commerce_payments`; índice único parcial y CHECKs |
 | `20261222090000_commerce_loyalty` | Aditiva: `commerce_loyalty_credits` (estado por pedido) y `commerce_loyalty_entries` (movimientos, append-only con trigger), configuración de sellos en `commerce_stores`, `refunded_amount` en `commerce_orders`; CHECKs e índice parcial |
+| `20261223090000_commerce_loyalty_integrity` | Aditiva: `loyalty_snapshot` y `buyer_linked_at` en `commerce_orders`, `unlock_evaluated_at` en créditos; índice de desbloqueos pendientes; CHECK `0 ≤ refunded_amount ≤ total` |
+| `20261223100000_commerce_buyer_sessions` | Aditiva: `commerce_buyer_sessions` (sesión de comprador por tienda, solo hash del token), `store_id` en `flikker_account_verifications`; CHECK de forma |
 
 Aplicadas solo en las bases locales `flikker_ci_c2` y `flikker_e2e_demo`.
 
