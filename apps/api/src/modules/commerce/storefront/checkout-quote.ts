@@ -103,6 +103,8 @@ export interface CheckoutContext<L = CartQuote['lines'][number]> {
   onlinePaymentsAvailable?: boolean;
   /** El negocio tiene un programa de beneficios: se ofrece Mi Flikker. */
   loyaltyOffered: boolean;
+  /** C5.2 — Las compras online suman sellos (Flikker Pass + opción activa). */
+  onlineStamps?: boolean;
 }
 
 export type DeliveryStatus =
@@ -188,7 +190,7 @@ export interface CheckoutQuote<L = CartQuote['lines'][number]> {
     withdrawal: WithdrawalRight;
     cancellation: string;
   };
-  loyalty: { offered: boolean };
+  loyalty: { offered: boolean; onlineStamps: boolean };
 }
 
 const DEFAULT_CANCELLATION =
@@ -489,7 +491,10 @@ export function buildCheckoutQuote<L extends CartQuote['lines'][number]>(
       withdrawal: withdrawalRight(now, store.timezone ?? undefined),
       cancellation: store.cancellationPolicy?.trim() || DEFAULT_CANCELLATION,
     },
-    loyalty: { offered: ctx.loyaltyOffered },
+    loyalty: {
+      offered: ctx.loyaltyOffered,
+      onlineStamps: ctx.onlineStamps ?? false,
+    },
   };
   quote.quoteHash = checkoutQuoteHash(quote);
   return quote;

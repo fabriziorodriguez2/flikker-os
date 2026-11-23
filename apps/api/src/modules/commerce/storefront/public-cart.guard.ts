@@ -1,6 +1,6 @@
 import { CanActivate, Injectable, NotFoundException } from '@nestjs/common';
 import { STORE_NOT_AVAILABLE } from './storefront.service';
-import { PUBLIC_CART_ENABLED } from './storefront-views';
+import { publicCartEnabled } from './storefront-views';
 
 /**
  * Rutas públicas de compra (checkout y pedidos): mientras el carrito público
@@ -11,7 +11,7 @@ import { PUBLIC_CART_ENABLED } from './storefront-views';
 @Injectable()
 export class PublicCartEnabledGuard implements CanActivate {
   canActivate(): boolean {
-    if (!PUBLIC_CART_ENABLED) throw new NotFoundException(STORE_NOT_AVAILABLE);
+    if (!publicCartEnabled()) throw new NotFoundException(STORE_NOT_AVAILABLE);
     return true;
   }
 }

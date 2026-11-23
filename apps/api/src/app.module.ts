@@ -46,6 +46,7 @@ import { CommerceModule } from './modules/commerce/commerce.module';
 import { StorefrontModule } from './modules/commerce/storefront/storefront.module';
 import { OrdersModule } from './modules/commerce/orders/orders.module';
 import { CommercePaymentsModule } from './modules/commerce/payments/commerce-payments.module';
+import { CommerceBuyerModule } from './modules/commerce/buyer/commerce-buyer.module';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { JarvisIntegrationModule } from './modules/integrations/jarvis/jarvis-integration.module';
 
@@ -97,6 +98,7 @@ import { JarvisIntegrationModule } from './modules/integrations/jarvis/jarvis-in
     StorefrontModule,
     OrdersModule,
     CommercePaymentsModule,
+    CommerceBuyerModule,
     JarvisIntegrationModule,
   ],
   controllers: [AppController],

@@ -719,6 +719,7 @@ model Business {
   commerceMpConnections         CommerceMpConnection[]
   commerceLoyaltyCredits        CommerceLoyaltyCredit[]
   commerceLoyaltyEntries        CommerceLoyaltyEntry[]
+  commerceBuyerSessions         CommerceBuyerSession[]
   commerceZones                 CommerceDeliveryZone[]
   commerceMedia                 CommerceMedia[]
   commerceCategories            CommerceCategory[]
@@ -2123,8 +2124,10 @@ model FlikkerAccount {
   /// relación puntual con un negocio.
   welcomeLinkSentAt DateTime? @map("welcome_link_sent_at")
 
-  customers Customer[]
-  sessions  FlikkerAccountSession[]
+  customers     Customer[]
+  sessions      FlikkerAccountSession[]
+  /// C5.2 — Sesiones de comprador, una por tienda. Nunca la sesión global.
+  buyerSessions CommerceBuyerSession[]
 
   @@map("flikker_accounts")
 }
@@ -2141,6 +2144,9 @@ model FlikkerAccount {
 model FlikkerAccountVerification {
   id         String    @id @default(uuid())
   phoneE164  String    @map("phone_e164")
+  /// C5.2 — Código pedido desde una tienda (login de comprador). Un código de
+  /// una tienda solo sirve en esa tienda; los de Mi Flikker tienen null.
+  storeId    String?   @map("store_id")
   codeHash   String    @map("code_hash")
   attempts   Int       @default(0)
   expiresAt  DateTime  @map("expires_at")
@@ -2149,6 +2155,7 @@ model FlikkerAccountVerification {
 
   @@index([phoneE164])
   @@index([expiresAt])
+  @@index([storeId, createdAt])
   @@map("flikker_account_verifications")
 }
 
@@ -4453,6 +4460,7 @@ model CommerceStore {
   products       CommerceProduct[]
   modifierGroups CommerceModifierGroup[]
   orders         CommerceOrder[]
+  buyerSessions  CommerceBuyerSession[]
 
   // C2.5 — Diseño de la tienda. Los colores, la portada, el título y la
   // descripción son los de la identidad (arriba): no se duplican acá.
@@ -5562,4 +5570,35 @@ model CommerceLoyaltyEntry {
   @@index([creditId, createdAt])
   @@index([businessId, createdAt])
   @@map("commerce_loyalty_entries")
+}
+
+// ---------------------------------------------------------------------------
+// C5.2 — Sesión de comprador de UNA tienda
+// ---------------------------------------------------------------------------
+// Emitida tras verificar el celular por OTP en la tienda. Distinta de la
+// sesión global de Mi Flikker (`FlikkerAccountSession`): solo sirve para
+// comprar y vincular pedidos en ESA tienda. El token vive solo en la cookie
+// host-only `flk_store_session` del subdominio; acá, únicamente su SHA-256.
+model CommerceBuyerSession {
+  id               String    @id @default(uuid())
+  businessId       String    @map("business_id")
+  storeId          String    @map("store_id")
+  flikkerAccountId String    @map("flikker_account_id")
+  tokenHash        String    @unique @map("token_hash")
+  userAgent        String?   @map("user_agent")
+  lastSeenAt       DateTime  @default(now()) @map("last_seen_at")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  /// LOGOUT | ACCOUNT | ADMIN
+  revokeReason     String?   @map("revoke_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  business       Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  store          CommerceStore  @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  flikkerAccount FlikkerAccount @relation(fields: [flikkerAccountId], references: [id], onDelete: Cascade)
+
+  @@index([storeId, flikkerAccountId])
+  @@index([flikkerAccountId])
+  @@index([expiresAt])
+  @@map("commerce_buyer_sessions")
 }

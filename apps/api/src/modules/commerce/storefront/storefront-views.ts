@@ -180,13 +180,28 @@ export interface StorefrontOrdering {
 /** La tienda pública todavía no tiene carrito (C3.1 lo prueba en la vista previa). */
 export const PUBLIC_CART_ENABLED = false;
 
+/**
+ * C5.2 — ¿La tienda pública acepta pedidos? En producción, solo
+ * `PUBLIC_CART_ENABLED` (apagado). Para probar compras reales en un entorno
+ * LOCAL aislado (pedido con efectivo → sello), `COMMERCE_LOCAL_PUBLIC_CART=1`
+ * lo habilita, y se ignora siempre con `NODE_ENV=production`.
+ */
+export function publicCartEnabled(
+  env: { NODE_ENV?: string; COMMERCE_LOCAL_PUBLIC_CART?: string } = process.env,
+): boolean {
+  if (PUBLIC_CART_ENABLED) return true;
+  return (
+    env.NODE_ENV !== 'production' && env.COMMERCE_LOCAL_PUBLIC_CART === '1'
+  );
+}
+
 export function orderingFor(
   storeId: string,
   mode: StorefrontMode,
 ): StorefrontOrdering {
   return {
     enabled: false,
-    cart: mode === 'preview' || PUBLIC_CART_ENABLED ? 'demo' : 'off',
+    cart: mode === 'preview' || publicCartEnabled() ? 'demo' : 'off',
     cartScope: `${mode}:${storeId}`,
   };
 }

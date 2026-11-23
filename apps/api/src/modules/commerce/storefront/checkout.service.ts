@@ -23,7 +23,7 @@ import {
   type CheckoutQuote,
   type CheckoutZoneMatch,
 } from './checkout-quote';
-import { PUBLIC_CART_ENABLED, type StorefrontMode } from './storefront-views';
+import { publicCartEnabled, type StorefrontMode } from './storefront-views';
 import {
   STORE_NOT_AVAILABLE,
   StorefrontService,
@@ -92,7 +92,7 @@ export class StorefrontCheckoutService {
   ) {}
 
   private async publicStore(subdomain: string) {
-    if (!PUBLIC_CART_ENABLED) throw new NotFoundException(STORE_NOT_AVAILABLE);
+    if (!publicCartEnabled()) throw new NotFoundException(STORE_NOT_AVAILABLE);
     return this.storefront.resolvePublic(subdomain);
   }
 
@@ -171,9 +171,12 @@ export class StorefrontCheckoutService {
       },
       zoneMatch,
       activeOrders,
-      ordersEnabled: mode === 'preview' || PUBLIC_CART_ENABLED,
+      ordersEnabled: mode === 'preview' || publicCartEnabled(),
       onlinePaymentsAvailable: this.onlinePayments !== null,
       loyaltyOffered: Boolean(settings?.rewardGoalsEnabled) || benefits > 0,
+      onlineStamps: Boolean(
+        settings?.rewardGoalsEnabled && store.loyaltyStampsEnabled,
+      ),
       store: {
         name: store.publicName?.trim() || store.business.name,
         legalName: store.business.legalName?.trim() || null,

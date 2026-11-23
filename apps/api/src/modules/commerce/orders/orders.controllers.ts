@@ -33,6 +33,7 @@ import {
   UpdateOrderSettingsDto,
 } from './orders.dto';
 import { OrdersService, type Actor } from './orders.service';
+import { BUYER_SESSION_HEADER } from '../buyer/buyer-auth.controller';
 
 const actorOf = (req: AuthenticatedRequest): Actor => ({
   userId: req.user.id,
@@ -187,7 +188,8 @@ export class PublicOrdersController {
     @Param('subdomain') subdomain: string,
     @Body() dto: PlaceOrderDto,
     @Headers('idempotency-key') key: string | undefined,
+    @Headers(BUYER_SESSION_HEADER) buyerSession: string | undefined,
   ) {
-    return this.placement.placePublic(subdomain, dto, key);
+    return this.placement.placePublic(subdomain, dto, key, buyerSession);
   }
 }

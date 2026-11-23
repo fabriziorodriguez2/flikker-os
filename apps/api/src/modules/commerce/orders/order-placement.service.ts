@@ -20,7 +20,7 @@ import {
   type StorefrontCheckoutQuote,
 } from '../storefront/checkout.service';
 import {
-  PUBLIC_CART_ENABLED,
+  publicCartEnabled,
   type StorefrontMode,
 } from '../storefront/storefront-views';
 import {
@@ -41,6 +41,11 @@ import {
   trackingToken,
   trackingTokenHash,
 } from './tracking-token';
+import {
+  BuyerSessionInvalid,
+  findBuyerSession,
+  resolveBuyerCustomer,
+} from '../buyer/buyer-identity';
 
 /** Versión de las condiciones comerciales que se muestran al confirmar. */
 export const ORDER_TERMS_VERSION = 'commerce-terms-2026-11-v1';
@@ -141,10 +146,12 @@ export class OrderPlacementService {
     subdomain: string,
     dto: PlaceOrderDto,
     key: string | undefined,
+    /** C5.2 — Token de la sesión de comprador (cookie host-only de la tienda). */
+    buyerSessionToken?: string,
   ) {
-    if (!PUBLIC_CART_ENABLED) throw new NotFoundException(STORE_NOT_AVAILABLE);
+    if (!publicCartEnabled()) throw new NotFoundException(STORE_NOT_AVAILABLE);
     const store = await this.storefront.resolvePublic(subdomain);
-    return this.place(store, dto, key, 'public');
+    return this.place(store, dto, key, 'public', undefined, buyerSessionToken);
   }
 
   async place(
@@ -153,6 +160,7 @@ export class OrderPlacementService {
     key: string | undefined,
     mode: StorefrontMode,
     now: () => Date = () => new Date(),
+    buyerSessionToken?: string,
   ): Promise<PlaceOrderResult> {
     if (!key || !IDEMPOTENCY_KEY_PATTERN.test(key)) {
       throw new BadRequestException(
@@ -178,7 +186,17 @@ export class OrderPlacementService {
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.prisma.$transaction(
-          (tx) => this.placeTx(tx, store, dto, key, requestHash, mode, now()),
+          (tx) =>
+            this.placeTx(
+              tx,
+              store,
+              dto,
+              key,
+              requestHash,
+              mode,
+              now(),
+              buyerSessionToken,
+            ),
           {
             isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
             maxWait: 15_000,
@@ -205,6 +223,7 @@ export class OrderPlacementService {
     requestHash: string,
     mode: StorefrontMode,
     now: Date,
+    buyerSessionToken?: string,
   ): Promise<PlaceOrderResult> {
     // 1. Idempotencia persistida.
     const claimed = await tx.$queryRaw<{ id: string }[]>`
@@ -303,6 +322,31 @@ export class OrderPlacementService {
     }
     if (!buyer.ok) throw blockedConflict(quote);
 
+    // C5.2 — Identidad del comprador: SOLO la sesión de comprador de ESTA
+    // tienda (OTP verificado). El teléfono del formulario es el contacto del
+    // pedido y nunca decide a quién se vincula. Pedido de prueba: nunca.
+    let identity: {
+      customerId: string;
+      flikkerAccountId: string;
+    } | null = null;
+    if (mode === 'public' && buyerSessionToken) {
+      const session = await findBuyerSession(
+        tx,
+        buyerSessionToken,
+        store.id,
+        now,
+      );
+      if (!session) throw new BuyerSessionInvalid();
+      const { customerId } = await resolveBuyerCustomer(tx, {
+        businessId: store.businessId,
+        flikkerAccountId: session.flikkerAccountId,
+        verifiedPhoneE164: session.phoneE164,
+        name: buyer.value.name,
+        email: buyer.value.email,
+      });
+      identity = { customerId, flikkerAccountId: session.flikkerAccountId };
+    }
+
     // 5. Stock: descuento condicional por artículo, demanda sumada.
     const demand = new Map<string, StockItem>();
     for (const line of quote.cart.lines) {
@@ -379,6 +423,9 @@ export class OrderPlacementService {
         paymentStatus: 'PENDING',
         paymentMethod: method,
         fulfillment,
+        customerId: identity?.customerId ?? null,
+        flikkerAccountId: identity?.flikkerAccountId ?? null,
+        buyerLinkedAt: identity ? now : null,
         buyerName: buyer.value.name,
         buyerPhoneE164: buyer.value.phoneE164,
         buyerEmail: buyer.value.email,
