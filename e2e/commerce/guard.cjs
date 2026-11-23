@@ -162,6 +162,33 @@ class Run {
     }
   }
 
+  /**
+   * Limpieza garantizada: corre una sola vez, en el `finally` normal o si el
+   * proceso se cae (rechazo no manejado, excepción, Ctrl+C). `fn` tiene que
+   * ser síncrona (usa `sql`, que es síncrono).
+   */
+  onAbort(fn) {
+    let done = false;
+    this.cleanup = () => {
+      if (done) return;
+      done = true;
+      try {
+        fn();
+      } finally {
+        this.release();
+      }
+    };
+    const abort = (why) => (e) => {
+      console.error(`ABORTADO (${why}): ${e && e.message ? maskDigits(e.message).slice(0, 300) : e}`);
+      this.cleanup();
+      process.exit(1);
+    };
+    process.once('unhandledRejection', abort('rechazo no manejado'));
+    process.once('uncaughtException', abort('excepción'));
+    process.once('SIGINT', abort('interrumpido'));
+    return this.cleanup;
+  }
+
   record(entry) {
     this.diagnostics.push({ at: new Date().toISOString(), run: this.id, ...entry });
   }

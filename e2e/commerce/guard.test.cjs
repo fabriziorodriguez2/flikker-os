@@ -73,3 +73,17 @@ test('Run: solo registra ids válidos y se niega a una base no autorizada', () =
   assert.equal(run.created.orders.size, 1);
   run.release();
 });
+
+test('onAbort: la limpieza corre una sola vez y libera el lock', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'abort-'));
+  const run = new Run({ db: 'flikker_e2e_demo', env: ok.env, lockDir: dir });
+  let calls = 0;
+  const cleanup = run.onAbort(() => calls++);
+  cleanup();
+  cleanup();
+  assert.equal(calls, 1);
+  assert.equal(fs.existsSync(path.join(dir, 'flikker-e2e-flikker_e2e_demo.lock')), false);
+  process.removeAllListeners('unhandledRejection');
+  process.removeAllListeners('uncaughtException');
+  process.removeAllListeners('SIGINT');
+});
