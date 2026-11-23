@@ -355,6 +355,21 @@ describe("checkout — pantallas", () => {
     expect(pickup).toContain("Sin costo (retiro)");
   });
 
+  it("recotizando: aviso aparte y los importes sin opacidad (contraste)", () => {
+    const busy = renderToStaticMarkup(<Summary quote={quote()} currency="UYU" busy links={previewLinks()} />);
+    expect(busy).toContain("Actualizando precios…");
+    expect(busy).toContain('role="status"');
+    expect(busy).toMatch(/\$\s1\.140/);
+    expect(busy).not.toMatch(/opacity-\d/);
+    const review = renderToStaticMarkup(
+      <ReviewStep quote={quote()} form={FORM} setForm={noop} go={noop} ups={false} onAcceptPrices={noop} fresh busy />,
+    );
+    expect(review).toContain("Actualizando precios…");
+    expect(review).not.toMatch(/tabular-nums[^"]*opacity-|opacity-50/);
+    const idle = renderToStaticMarkup(<Summary quote={quote()} currency="UYU" busy={false} links={previewLinks()} />);
+    expect(idle).not.toContain("Actualizando precios…");
+  });
+
   it("condiciones descargables sin datos del comprador", () => {
     const text = termsText(quote(), new Date("2026-11-16T15:00:00Z"));
     expect(text).toContain("La Esquina SRL");

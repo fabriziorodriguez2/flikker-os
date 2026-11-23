@@ -143,6 +143,24 @@ function Stepper({ step, maxReached, fulfillment, go }: { step: StepNumber; maxR
   );
 }
 
+/**
+ * Aviso de recálculo, separado de los importes: mientras la tienda recotiza,
+ * los precios se siguen leyendo con su contraste normal (nada de opacidad
+ * sobre el texto) y este indicador avisa que pueden cambiar.
+ */
+function QuoteUpdating({ busy, className = "" }: { busy: boolean; className?: string }) {
+  return (
+    <p role="status" className={`min-h-[18px] text-[12.5px] font-medium text-[#5e574f] ${className}`}>
+      {busy ? (
+        <span className="inline-flex items-center gap-1.5">
+          <RefreshCw className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
+          Actualizando precios…
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
 export function Summary({ quote, currency, busy, links }: { quote: CheckoutQuote | null; currency: string; busy: boolean; links: StorefrontLinks }) {
   const cart = useCart();
   const lines = quote?.cart.lines ?? [];
@@ -179,7 +197,8 @@ export function Summary({ quote, currency, busy, links }: { quote: CheckoutQuote
           </li>
         ))}
       </ul>
-      <dl className={`mt-4 grid gap-1.5 border-t border-black/[0.07] pt-3 text-[14px] transition-opacity ${busy ? "opacity-50" : ""}`} aria-busy={busy}>
+      <QuoteUpdating busy={busy} className="mt-3" />
+      <dl className="mt-2 grid gap-1.5 border-t border-black/[0.07] pt-3 text-[14px]" aria-busy={busy}>
         <div className="flex justify-between gap-3">
           <dt>Subtotal</dt>
           <dd className="tabular-nums">{quote ? formatMoney(quote.totals.subtotal, currency) : "—"}</dd>
@@ -1179,10 +1198,11 @@ export function ReviewStep({
       <div className="grid gap-2 border-t border-black/[0.07] pt-4">
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-[15px] font-semibold">Total a pagar</span>
-          <span aria-live="polite" className={`sf-display text-[26px] font-semibold tabular-nums tracking-[-0.02em] ${busy ? "opacity-50" : ""}`}>
+          <span aria-live="polite" aria-busy={busy} className="sf-display text-[26px] font-semibold tabular-nums tracking-[-0.02em]">
             {formatMoney(quote.totals.total, quote.currency)}
           </span>
         </div>
+        <QuoteUpdating busy={busy} />
         {failure ? (
           <Notice tone="error" role="alert">
             {failure.message}
