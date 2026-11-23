@@ -125,6 +125,18 @@ export class BuyerRequestDto {
 }
 
 /** Recuperar el enlace o usar el botón de arrepentimiento: número + contacto con que se compró. */
+/** C5.4 — Confirmación explícita: el cuerpo no puede traer un teléfono. */
+export class ClaimStartDto {
+  @IsIn([true])
+  confirm!: true;
+}
+
+export class ClaimConfirmDto {
+  @IsString()
+  @Matches(/^\d{6}$/)
+  code!: string;
+}
+
 export class OrderLookupDto {
   @Type(() => Number) @IsInt() @Min(1) @Max(99_999_999) number!: number;
   @IsString() @MaxLength(254) contact!: string;

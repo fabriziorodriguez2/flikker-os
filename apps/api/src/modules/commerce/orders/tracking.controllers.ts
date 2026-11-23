@@ -34,8 +34,11 @@ import { PaymentReconcilerService } from './payment-reconciler.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { AuditService } from '../../../common/services/audit.service';
 import { OrderTrackingService } from './order-tracking.service';
+import { OrderClaimService } from './order-claim.service';
 import {
   BuyerRequestDto,
+  ClaimConfirmDto,
+  ClaimStartDto,
   OrderLookupDto,
   ReadAlertsDto,
   WithdrawalFormDto,
@@ -54,7 +57,50 @@ const NO_REFERRER = 'no-referrer';
 @Controller('public/stores')
 @UseGuards(StorefrontThrottlerGuard)
 export class PublicTrackingController {
-  constructor(private readonly tracking: OrderTrackingService) {}
+  constructor(
+    private readonly tracking: OrderTrackingService,
+    private readonly claims: OrderClaimService,
+  ) {}
+
+  // ── C5.4 — "Sumá esta compra a Mi Flikker" (solo con el enlace privado) ──
+
+  @Get(':subdomain/orders/:token/claim')
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Header('Cache-Control', PRIVATE)
+  @Header('X-Robots-Tag', NOINDEX)
+  @Header('Referrer-Policy', NO_REFERRER)
+  claimView(
+    @Param('subdomain') subdomain: string,
+    @Param('token') token: string,
+  ) {
+    return this.claims.view(subdomain, token);
+  }
+
+  @Post(':subdomain/orders/:token/claim/start')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 10 * 60_000 } })
+  @Header('Cache-Control', PRIVATE)
+  claimStart(
+    @Param('subdomain') subdomain: string,
+    @Param('token') token: string,
+    // Solo valida la confirmación explícita (y rechaza cualquier teléfono).
+    @Body() dto: ClaimStartDto,
+  ) {
+    void dto;
+    return this.claims.start(subdomain, token);
+  }
+
+  @Post(':subdomain/orders/:token/claim/confirm')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 10 * 60_000 } })
+  @Header('Cache-Control', PRIVATE)
+  claimConfirm(
+    @Param('subdomain') subdomain: string,
+    @Param('token') token: string,
+    @Body() dto: ClaimConfirmDto,
+  ) {
+    return this.claims.confirm(subdomain, token, dto.code);
+  }
 
   @Get(':subdomain/orders/:token')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })

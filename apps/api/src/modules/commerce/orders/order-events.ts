@@ -37,7 +37,10 @@ export type OrderEventType =
   | 'refund_completed'
   | 'stock_released'
   | 'request_opened'
-  | 'request_decided';
+  | 'request_decided'
+  // C5.4 — Un pedido de invitado quedó vinculado por reclamo (sin avisos:
+  // solo dispara la fidelización, de forma durable).
+  | 'buyer_linked';
 
 /** Los que van al outbox (los demás quedan solo en el historial). */
 const OUTBOX_TYPES = new Set<OrderEventType>([
@@ -60,6 +63,7 @@ const OUTBOX_TYPES = new Set<OrderEventType>([
   // C3.4: las solicitudes del comprador también avisan (comprobante y alerta).
   'request_opened',
   'request_decided',
+  'buyer_linked',
 ]);
 
 export interface OrderRef {

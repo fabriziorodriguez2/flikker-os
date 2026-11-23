@@ -31,6 +31,9 @@ import {
   PublicTrackingController,
 } from './tracking.controllers';
 import { CommerceLoyaltyModule } from '../loyalty/commerce-loyalty.module';
+import { CommerceBuyerModule } from '../buyer/commerce-buyer.module';
+import { FlikkerAccountVerificationsRepository } from '../../flikker-account/flikker-account-verifications.repository';
+import { OrderClaimService } from './order-claim.service';
 
 /**
  * Flikker Commerce — motor de pedidos (C3.3) y avisos/seguimiento (C3.4).
@@ -41,7 +44,13 @@ import { CommerceLoyaltyModule } from '../loyalty/commerce-loyalty.module';
  * tiempo real del panel por SSE y métricas de operación.
  */
 @Module({
-  imports: [CommerceModule, StorefrontModule, CommerceLoyaltyModule],
+  imports: [
+    CommerceModule,
+    StorefrontModule,
+    CommerceLoyaltyModule,
+    // C5.4 — Envío (simulado) del código del reclamo y el mismo interruptor del login.
+    CommerceBuyerModule,
+  ],
   controllers: [
     // Antes que OrdersController: "/commerce/orders/alerts" no es un ":id".
     OrderAlertsController,
@@ -59,6 +68,8 @@ import { CommerceLoyaltyModule } from '../loyalty/commerce-loyalty.module';
     OrderPaymentsService,
     OrdersService,
     OrderTrackingService,
+    OrderClaimService,
+    FlikkerAccountVerificationsRepository,
     OrderAlertsService,
     OrderOutboxProcessor,
     OrderNotificationsSender,

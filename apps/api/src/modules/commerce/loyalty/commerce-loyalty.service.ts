@@ -25,6 +25,9 @@ export const LOYALTY_TRIGGER_EVENTS = new Set([
   'payment_confirmed',
   'refund_required',
   'refund_completed',
+  // C5.4 — Vinculado por reclamo: se evalúa el sello aunque el proceso que
+  // vinculó se haya caído antes de hacerlo.
+  'buyer_linked',
 ]);
 
 export type ReconcileOutcome =
