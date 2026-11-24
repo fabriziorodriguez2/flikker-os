@@ -47,7 +47,7 @@ export default function MiFlikkerHeader({
       <h1 className="text-[25px] font-bold leading-tight tracking-[-0.045em]">
         {sections[tab][0]}
       </h1>
-      <p className="mt-1 text-[11px] leading-relaxed text-[#777780]">
+      <p className="mt-1 text-[11px] leading-relaxed text-[#5F5F68]">
         {sections[tab][1]}
       </p>
     </header>
