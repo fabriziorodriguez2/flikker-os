@@ -138,6 +138,13 @@ export class MyPurchasesService {
     const last = page.at(-1);
     const stamps = await loadPurchaseStamps(this.prisma, page);
     return {
+      // Una vez por comercio (pueden ser imágenes incrustadas): no por compra.
+      logos: Object.fromEntries(
+        page.flatMap((o) => {
+          const logo = logoOf(o);
+          return logo ? [[o.businessId, logo]] : [];
+        }),
+      ) as Record<string, string>,
       items: page.map((o) => ({
         ...this.summary(o),
         stamp: stamps.get(o.id)!,
@@ -194,6 +201,7 @@ export class MyPurchasesService {
     } | null;
     return {
       ...this.summary(order),
+      logoUrl: logoOf(order),
       stamp,
       statusDetail: ORDER_STATUS_TEXT[order.status].detail,
       completedAt: order.completedAt?.toISOString() ?? null,
@@ -270,7 +278,6 @@ export class MyPurchasesService {
       merchant: {
         businessId: o.businessId,
         name: o.store.publicName ?? o.store.business.name,
-        logoUrl: o.store.logoUrl ?? o.store.business.logoUrl,
         storeUrl: publishedStoreUrl(o.store),
       },
       status: {
@@ -287,6 +294,10 @@ export class MyPurchasesService {
       currency: o.currency,
     };
   }
+}
+
+function logoOf(o: ListRow): string | null {
+  return o.store.logoUrl ?? o.store.business.logoUrl;
 }
 
 function refundState(o: DetailRow) {

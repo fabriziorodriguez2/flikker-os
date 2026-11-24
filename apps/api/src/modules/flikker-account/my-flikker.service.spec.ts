@@ -245,6 +245,9 @@ describe('MyFlikkerService — customer-facing fields only (Fase E §20)', () =>
       'visitsTotal',
       'lastVisitAt',
       'rewardGoal',
+      // C5.5: lo que el propio cliente ya ganó y la tienda pública del local.
+      'rewardsUnlocked',
+      'storeUrl',
       'benefitAvailable',
       // El premio de la tarjeta anterior ya vencido sin canjear — mismo
       // criterio de §20 que `benefitAvailable`: es la MISMA información,

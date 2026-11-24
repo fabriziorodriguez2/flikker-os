@@ -70,6 +70,15 @@ export function centralOrigin(env: Env = process.env): string | null {
  * de dominios externos, subdominios reservados ni otra tienda.
  */
 export function isAllowedStoreReturn(uri: unknown, subdomain: string, env: Env = process.env): uri is string {
+  return isStoreUrl(uri, subdomain, /^\/cuenta\/vuelta$/, env);
+}
+
+/** C5.5 — El seguimiento de un pedido: solo `/pedido/{token}` en el host de ESA tienda. */
+export function isAllowedTrackingUrl(uri: unknown, subdomain: string, env: Env = process.env): uri is string {
+  return isStoreUrl(uri, subdomain, /^\/pedido\/[A-Za-z0-9_-]{43}$/, env);
+}
+
+function isStoreUrl(uri: unknown, subdomain: string, path: RegExp, env: Env): uri is string {
   if (typeof uri !== "string" || !isStoreSubdomain(subdomain)) return false;
   let url: URL;
   try {
@@ -77,7 +86,7 @@ export function isAllowedStoreReturn(uri: unknown, subdomain: string, env: Env =
   } catch {
     return false;
   }
-  if (url.username || url.password || url.search || url.hash || url.pathname !== "/cuenta/vuelta") return false;
+  if (url.username || url.password || url.search || url.hash || !path.test(url.pathname)) return false;
   const config = hostConfigFromEnv(env);
   if (url.protocol === "https:" && url.hostname === `${subdomain}.${config.storeDomain.toLowerCase()}` && !url.port) return true;
   return env.NODE_ENV !== "production" && config.allowLocalhost && url.hostname === `${subdomain}.localhost` && /^https?:$/.test(url.protocol);

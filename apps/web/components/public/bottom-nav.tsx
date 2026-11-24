@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { Gift, LayoutGrid, Target, User, type LucideIcon } from "lucide-react";
+import { Gift, LayoutGrid, ShoppingBag, Target, User, type LucideIcon } from "lucide-react";
 
-export type MiFlikkerTab = "lugares" | "desafios" | "premios" | "cuenta";
+export type MiFlikkerTab = "lugares" | "compras" | "desafios" | "premios" | "cuenta";
 
 const TABS: { key: MiFlikkerTab; label: string; icon: LucideIcon }[] = [
   { key: "lugares", label: "Lugares", icon: LayoutGrid },
+  { key: "compras", label: "Compras", icon: ShoppingBag },
   { key: "desafios", label: "Desafíos", icon: Target },
   { key: "premios", label: "Premios", icon: Gift },
   { key: "cuenta", label: "Cuenta", icon: User },

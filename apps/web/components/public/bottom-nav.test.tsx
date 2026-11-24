@@ -19,15 +19,15 @@ const tabOf = (html: string, tab: string) =>
   html.match(new RegExp(`<a[^>]*data-tab="${tab}"[^>]*>`))?.[0] ?? "";
 
 describe("BottomNav — navegación activa", () => {
-  it("tiene exactamente las cuatro pestañas del producto", () => {
+  it("tiene exactamente las cinco pestañas del producto", () => {
     const html = render("lugares");
-    for (const tab of ["lugares", "desafios", "premios", "cuenta"]) {
+    for (const tab of ["lugares", "compras", "desafios", "premios", "cuenta"]) {
       expect(tabOf(html, tab)).not.toBe("");
     }
-    expect(html.match(/data-tab=/g)).toHaveLength(4);
+    expect(html.match(/data-tab=/g)).toHaveLength(5);
   });
 
-  it.each(["lugares", "desafios", "premios", "cuenta"] as MiFlikkerTab[])(
+  it.each(["lugares", "compras", "desafios", "premios", "cuenta"] as MiFlikkerTab[])(
     "marca %s como activa, y solo a esa",
     (active) => {
       const html = render(active);

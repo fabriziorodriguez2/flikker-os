@@ -18,12 +18,13 @@ import BottomNav, { type MiFlikkerTab } from "@/components/public/bottom-nav";
 import PhoneInput, { isValidNationalPhone } from "@/components/ui/phone-input";
 import OtpInput from "@/components/ui/otp-input";
 import ChallengesTab, { type MyFlikkerChallenge } from "./challenges-tab";
+import PurchasesTab from "./purchases-tab";
 import RewardsTab, { type MyFlikkerReward } from "./rewards-tab";
 import AccountTab, { type AccountProfile } from "./account-tab";
 
 /** `?tab=` → pestaña. Cualquier valor raro cae en Lugares. */
 function asTab(raw: string | null): MiFlikkerTab {
-  return raw === "desafios" || raw === "premios" || raw === "cuenta"
+  return raw === "compras" || raw === "desafios" || raw === "premios" || raw === "cuenta"
     ? raw
     : "lugares";
 }
@@ -49,6 +50,7 @@ export interface MyFlikkerPlace {
     progressVisits: number;
     visitProgress?: number;
     bonusStamps?: number;
+    commerceStamps?: number;
     targetAdditionalVisits: number;
     remainingVisits: number;
   } | null;
@@ -296,7 +298,9 @@ export default function MiFlikkerClient({
         <MiFlikkerHeader
           tab={view}
           chip={
-            view === "lugares"
+            view === "compras"
+              ? null
+              : view === "lugares"
               ? loadError
                 ? null
                 : places.length + (places.length === 1 ? " lugar" : " lugares")
@@ -329,6 +333,8 @@ export default function MiFlikkerClient({
           onLogout={() => void logout()}
           loggingOut={loggingOut}
         />
+      ) : view === "compras" ? (
+        <PurchasesTab onUnauthorized={() => setStatus("verify")} />
       ) : view === "premios" ? (
         <RewardsTab
           rewards={rewards}

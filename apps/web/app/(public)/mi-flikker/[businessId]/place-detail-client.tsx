@@ -66,6 +66,7 @@ export interface MyFlikkerPlace {
     progressVisits: number;
     visitProgress?: number;
     bonusStamps?: number;
+    commerceStamps?: number;
     targetAdditionalVisits: number;
     remainingVisits: number;
   } | null;
@@ -86,6 +87,9 @@ export interface MyFlikkerPlace {
    * cualquier Benefit del catálogo). Independiente de `benefitAvailable`
    * (esa es solo la recompensa de una tarjeta ya desbloqueada).
    */
+  /** C5.5 — Tarjetas ya completadas en este lugar y su tienda online (si está publicada). */
+  rewardsUnlocked?: number;
+  storeUrl?: string | null;
   otherBenefits: {
     title: string;
     description: string | null;
@@ -299,6 +303,8 @@ export function PlaceDetailView({
         />
       ) : null}
 
+      <ProgressBreakdown place={place} />
+
       {/* 2. Beneficios disponibles — lo accionable primero. Cada emisión es
              una card propia: dos beneficios con el mismo título y códigos
              distintos son dos cosas distintas y las dos se muestran. */}
@@ -419,6 +425,52 @@ export function PlaceDetailView({
         />
       ) : null}
     </Shell>
+  );
+}
+
+/**
+ * C5.5 — De dónde salió el progreso de la tarjeta (sin mezclar fuentes: es la
+ * misma cuenta que la llena) y el acceso a la tienda online del lugar.
+ */
+export function ProgressBreakdown({ place }: { place: MyFlikkerPlace }) {
+  const goal = place.rewardGoal;
+  const unlocked = place.rewardsUnlocked ?? 0;
+  const rows: [string, number][] = goal
+    ? [
+        ["Visitas al local", goal.visitProgress ?? 0],
+        ["Compras online", goal.commerceStamps ?? 0],
+        ["Sellos extra", goal.bonusStamps ?? 0],
+      ]
+    : [];
+  if (rows.length === 0 && unlocked === 0 && !place.storeUrl) return null;
+  return (
+    <section aria-label="Tu progreso en detalle" className="mb-4 mt-4 rounded-[16px] bg-white p-4">
+      {rows.length || unlocked ? (
+        <dl className="grid gap-1.5 text-[13px] text-[#33333E]">
+          {rows.map(([label, n]) => (
+            <div key={label} className="flex justify-between gap-3">
+              <dt>{label}</dt>
+              <dd className="font-semibold tabular-nums">{n}</dd>
+            </div>
+          ))}
+          {unlocked ? (
+            <div className="flex justify-between gap-3">
+              <dt>Recompensas desbloqueadas</dt>
+              <dd className="font-semibold tabular-nums">{unlocked}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
+      {place.storeUrl ? (
+        <a
+          href={place.storeUrl}
+          rel="noreferrer"
+          className={`${rows.length || unlocked ? "mt-3 " : ""}flex min-h-11 items-center justify-center rounded-[12px] text-[13px] font-semibold text-[#3F4BA0] ring-1 ring-[#3F4BA0]/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#19191F]`}
+        >
+          Ir a la tienda online
+        </a>
+      ) : null}
+    </section>
   );
 }
 

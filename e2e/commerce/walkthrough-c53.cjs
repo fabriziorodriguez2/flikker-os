@@ -288,7 +288,8 @@ const mustCheck = (ok, s) => {
     check(!(await ctx.cookies()).some((c) => c.name === 'flk_store_auth'), 'flk_store_auth borrada al terminar');
     check(!storeCookies.some((c) => c.name === 'flk_account' && c.domain !== 'localhost'), 'la tienda nunca recibió flk_account');
     check(seenCodes.size === 1, 'un solo código emitido y usado');
-    const prefilled = await page.getByLabel('Celular').inputValue();
+    await page.getByLabel('Para mí').check();
+    const prefilled = await page.getByLabel('Tu celular').inputValue();
     check(prefilled === phoneLocal, `celular precargado (${prefilled ? 'sí' : 'no'})`);
     if (sess?.value) hunted.push(sess.value);
     await noSecretsInBrowser(page, 'tienda identificada');
@@ -380,8 +381,9 @@ const mustCheck = (ok, s) => {
 
     // 10. Invitado sigue comprando.
     await toCheckout(a);
+    await a.getByLabel('Para mí').check();
     await a.getByLabel('Nombre').fill('Invitado C53');
-    await a.getByLabel('Celular').fill('099 000 333');
+    await a.getByLabel('Tu celular').fill('099 000 333');
     const guestPlaced = placed.length;
     a.on('response', async (r) => {
       if (!/checkout\/place/.test(r.url())) return;

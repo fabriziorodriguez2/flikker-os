@@ -166,6 +166,7 @@ const codesSentTo = (e164) =>
         await audit(p, opts.shotStep1);
       }
     } else {
+      await p.getByLabel('Para mí').check();
       await p.getByLabel('Nombre').fill('Ana Compradora');
       await p.getByLabel('Tu celular').fill(who.local);
     }
@@ -232,7 +233,15 @@ const codesSentTo = (e164) =>
     const ana = testPhone();
     await toCheckout(page);
     check(await page.getByRole('group', { name: '¿Para quién es el pedido?' }).isVisible(), 'checkout: pregunta "¿Para quién es el pedido?"');
-    check(await page.getByLabel('Para mí').isChecked(), 'checkout: "Para mí" preseleccionado (sin fricción extra)');
+    check(!(await page.getByLabel('Para mí').isChecked()) && !(await page.getByLabel('Para otra persona').isChecked()), 'D1: nada preseleccionado');
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: 'Elegí para quién es el pedido' }).waitFor({ timeout: 15000 });
+    check(true, 'D1: sin elegir no se avanza');
+    await audit(page, 'checkout-sin-elegir');
+    await page.getByLabel('Para otra persona').check();
+    await page.getByLabel('Nombre de quien recibe o retira').fill('Bruno');
+    await page.getByLabel('Para mí').check();
+    check((await page.getByLabel('Nombre').inputValue()) === '', 'D1: cambiar de modalidad no arrastra los datos de la otra');
     await shot(page, '01-checkout-para-mi', false);
     await audit(page, 'checkout-para-mi');
     const o1 = await run.critical('compra invitado', () => buy(page, ana));
@@ -258,6 +267,7 @@ const codesSentTo = (e164) =>
     const sentBefore = codesSentTo(ana.e164);
     await page.getByRole('button', { name: 'Sí, mandame el código' }).click();
     await page.getByLabel('Código de 6 números').waitFor({ timeout: 30000 });
+    check(await page.getByRole('button', { name: /Pedir otro código en/ }).isDisabled(), 'reenvío: contador visible y bloqueado');
     check(codesSentTo(ana.e164) === sentBefore + 1, 'código SIMULADO al celular declarado (sin WhatsApp)');
     const code1 = lastCode(ana.e164);
     await page.getByLabel('Código de 6 números').fill(code1 === '000000' ? '111111' : '000000');

@@ -18,6 +18,7 @@ export function MiFlikkerMark({ light = false }: { light?: boolean }) {
 
 const sections: Record<MiFlikkerTab, [string, string]> = {
   lugares: ["Tus pases", "Tus lugares, progreso y premios en un solo lugar."],
+  compras: ["Mis compras", "Todo lo que compraste online, en todos tus comercios."],
   desafios: ["Desafíos", "Lo que tenés en curso en tus locales."],
   premios: ["Premios", "Tus beneficios, de todos tus lugares."],
   cuenta: ["Cuenta", "Con qué número estás identificado."],
