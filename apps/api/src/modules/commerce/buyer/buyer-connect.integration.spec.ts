@@ -325,7 +325,12 @@ describe('Flikker Commerce — C5.3 Continuar con Mi Flikker (integration)', () 
   function body(contactPhone: string, name = 'Ana Pérez'): Body {
     return {
       lines: [{ key: '0', productId: '', quantity: 1 }],
-      buyer: { name, phone: contactPhone, email: 'ana@ejemplo.com' },
+      buyer: {
+        name,
+        phone: contactPhone,
+        email: 'ana@ejemplo.com',
+        orderedFor: 'SELF',
+      },
       fulfillment: 'PICKUP',
       paymentMethod: 'CASH_ON_PICKUP',
     };

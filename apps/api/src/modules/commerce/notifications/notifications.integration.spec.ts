@@ -97,6 +97,7 @@ const key = () => randomBytes(16).toString('hex');
 let phoneN = 0;
 const buyer = (email: string | null = 'ana@ejemplo.com') => ({
   name: 'Ana Pérez',
+  orderedFor: 'SELF',
   phone: `0${92000000 + Math.floor(Math.random() * 900000) + phoneN++}`,
   ...(email ? { email } : {}),
 });

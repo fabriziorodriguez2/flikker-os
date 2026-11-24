@@ -9,7 +9,10 @@ import {
 } from '@nestjs/common';
 import { normalizeToE164 } from '../../../common/utils/phone.util';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { FlikkerAccountVerificationsRepository } from '../../flikker-account/flikker-account-verifications.repository';
+import {
+  FlikkerAccountVerificationsRepository,
+  VERIFICATION_RESEND_COOLDOWN_SECONDS,
+} from '../../flikker-account/flikker-account-verifications.repository';
 import { publicCartEnabled } from '../storefront/storefront-views';
 import { StorefrontService } from '../storefront/storefront.service';
 import {
@@ -97,6 +100,7 @@ export class BuyerAuthService {
           statusCode: 429,
           code: 'TOO_MANY_REQUESTS',
           message: 'Probá de nuevo en unos minutos.',
+          details: { retryAfterSeconds: 120 },
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
@@ -119,7 +123,13 @@ export class BuyerAuthService {
         });
       }
     }
-    return { sent: true as const, phone: maskPhone(phoneE164) };
+    return {
+      sent: true as const,
+      phone: maskPhone(phoneE164),
+      // Siempre el mismo valor (la espera de la política): no revela si se
+      // mandó un código ni si ese celular tiene cuenta.
+      retryAfterSeconds: VERIFICATION_RESEND_COOLDOWN_SECONDS,
+    };
   }
 
   async confirm(

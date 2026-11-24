@@ -10,7 +10,10 @@ import {
 import type { CommerceOrder } from '@prisma/client';
 import { randomInt } from 'crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { FlikkerAccountVerificationsRepository } from '../../flikker-account/flikker-account-verifications.repository';
+import {
+  FlikkerAccountVerificationsRepository,
+  VERIFICATION_RESEND_COOLDOWN_SECONDS,
+} from '../../flikker-account/flikker-account-verifications.repository';
 import { BuyerAuthService } from '../buyer/buyer-auth.service';
 import { resolveBuyerCustomer } from '../buyer/buyer-identity';
 import {
@@ -177,16 +180,28 @@ export class OrderClaimService {
     const { state, reason } = claimStateOf(order, now);
     if (state !== 'AVAILABLE') throw notAvailable(state, reason);
     const phoneE164 = order.purchaserPhoneE164!;
+    const hourAgo = new Date(now.getTime() - 60 * 60_000);
     const perOrder = await this.verifications.countOrderStarts(
       order.id,
-      new Date(now.getTime() - 60 * 60_000),
+      hourAgo,
     );
     if (perOrder >= CLAIM_STARTS_PER_ORDER_PER_HOUR) {
+      const oldest = await this.verifications.oldestOrderStart(
+        order.id,
+        hourAgo,
+      );
+      const freesAt = (oldest ?? now).getTime() + 60 * 60_000;
       throw new HttpException(
         {
           statusCode: 429,
           code: 'TOO_MANY_REQUESTS',
           message: 'Pediste muchos códigos. Probá de nuevo en un rato.',
+          details: {
+            retryAfterSeconds: Math.max(
+              1,
+              Math.ceil((freesAt - now.getTime()) / 1000),
+            ),
+          },
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
@@ -210,7 +225,12 @@ export class OrderClaimService {
         });
       }
     }
-    return { sent: true as const, phone: maskPhone(phoneE164) };
+    return {
+      sent: true as const,
+      phone: maskPhone(phoneE164),
+      // La espera de la política, siempre igual (se haya mandado o no).
+      retryAfterSeconds: VERIFICATION_RESEND_COOLDOWN_SECONDS,
+    };
   }
 
   async confirm(

@@ -557,14 +557,17 @@ export interface BuyerInput {
   name?: string | null;
   phone?: string | null;
   email?: string | null;
-  /** C5.4 — "Para mí" (SELF, por defecto) o "Para otra persona" (OTHER). */
+  /**
+   * "Para mí" (SELF) o "Para otra persona" (OTHER). Obligatorio y explícito
+   * (D1): sin elegir no hay comprador declarado y el pedido no se confirma.
+   */
   orderedFor?: string | null;
   /** C5.4 — Con OTHER: el celular PROPIO de quien compra (opcional). */
   purchaserPhone?: string | null;
 }
 
 export interface BuyerFieldError {
-  field: 'name' | 'phone' | 'email' | 'purchaserPhone';
+  field: 'name' | 'phone' | 'email' | 'orderedFor' | 'purchaserPhone';
   message: string;
 }
 
@@ -634,10 +637,27 @@ export function validateBuyer(
   if (email && (email.length > 254 || !EMAIL.test(email))) {
     errors.push({ field: 'email', message: 'Revisá el email.' });
   }
-  const orderedFor = input.orderedFor === 'OTHER' ? 'OTHER' : 'SELF';
+  const orderedFor =
+    input.orderedFor === 'SELF' || input.orderedFor === 'OTHER'
+      ? input.orderedFor
+      : null;
+  if (!orderedFor) {
+    errors.push({
+      field: 'orderedFor',
+      message: 'Elegí para quién es el pedido.',
+    });
+  }
+  const ownPhone = (input.purchaserPhone ?? '').trim();
   let purchaserPhoneE164: string | null = null;
-  if (orderedFor === 'OTHER' && (input.purchaserPhone ?? '').trim()) {
-    purchaserPhoneE164 = normalizeBuyerPhone(input.purchaserPhone ?? '');
+  if (orderedFor === 'SELF' && ownPhone) {
+    // Restos de la otra modalidad: no se descartan en silencio.
+    errors.push({
+      field: 'purchaserPhone',
+      message: 'Con «Para mí», tu celular es el de contacto.',
+    });
+  }
+  if (orderedFor === 'OTHER' && ownPhone) {
+    purchaserPhoneE164 = normalizeBuyerPhone(ownPhone);
     if (!purchaserPhoneE164) {
       errors.push({
         field: 'purchaserPhone',
@@ -645,7 +665,7 @@ export function validateBuyer(
       });
     }
   }
-  if (errors.length) return { ok: false, errors };
+  if (errors.length || !orderedFor) return { ok: false, errors };
   return {
     ok: true,
     value: {

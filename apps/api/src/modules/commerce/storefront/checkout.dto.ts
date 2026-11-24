@@ -28,7 +28,7 @@ export class CheckoutBuyerDto {
   @IsOptional() @IsString() @MaxLength(120) name?: string;
   @IsOptional() @IsString() @MaxLength(32) phone?: string;
   @IsOptional() @IsString() @MaxLength(254) email?: string;
-  /** C5.4 — Para quién es el pedido. Sin el campo (clientes viejos): SELF. */
+  /** Para quién es el pedido: sin elegir, la cotización y el pedido se bloquean (D1). */
   @IsOptional() @IsIn(['SELF', 'OTHER']) orderedFor?: 'SELF' | 'OTHER';
   /** C5.4 — Con OTHER: el celular propio de quien compra (opcional). */
   @IsOptional() @IsString() @MaxLength(32) purchaserPhone?: string;

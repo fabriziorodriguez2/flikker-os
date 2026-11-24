@@ -229,7 +229,7 @@ describe('Flikker Commerce — checkout (C3.2, integration)', () => {
         .expect(201)
     ).body as Body;
 
-  const BUYER = { name: 'Ana Pérez', phone: '099 123 456' };
+  const BUYER = { name: 'Ana Pérez', phone: '099 123 456', orderedFor: 'SELF' };
   const quote = (ctx: Ctx, body: Body) =>
     http().post(`${P}/checkout/quote`).set(ctx.h).send(body);
   const codes = (b: Body) => (b.blockers as Body[]).map((x) => x.code);

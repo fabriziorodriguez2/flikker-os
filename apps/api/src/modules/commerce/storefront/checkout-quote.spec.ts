@@ -88,7 +88,7 @@ const POCITOS: CheckoutZoneMatch = {
   },
 };
 
-const BUYER = { name: 'Ana Pérez', phone: '099 123 456' };
+const BUYER = { name: 'Ana Pérez', phone: '099 123 456', orderedFor: 'SELF' };
 const POINT = {
   lat: -34.9089,
   lng: -56.1505,
@@ -163,7 +163,9 @@ describe('cotización final del checkout', () => {
       ['BUYER_REQUIRED', 'buyer'],
       ['FULFILLMENT_REQUIRED', 'fulfillment'],
     ]);
-    const bad = quote({ request: { buyer: { name: 'A', phone: '12' } } });
+    const bad = quote({
+      request: { buyer: { name: 'A', phone: '12', orderedFor: 'SELF' } },
+    });
     expect(codes(bad)).toContain('BUYER_INVALID');
     expect(bad.buyer.errors.map((e) => e.field)).toEqual(['name', 'phone']);
   });
@@ -412,7 +414,10 @@ describe('cotización final del checkout', () => {
     );
     // Los datos personales no forman parte de la huella.
     const otherBuyer = quote({
-      request: { ...req, buyer: { name: 'Otra', phone: '098 765 432' } },
+      request: {
+        ...req,
+        buyer: { name: 'Otra', phone: '098 765 432', orderedFor: 'SELF' },
+      },
       zoneMatch: POCITOS,
     });
     expect(otherBuyer.quoteHash).toBe(a.quoteHash);

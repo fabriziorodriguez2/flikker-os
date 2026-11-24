@@ -105,6 +105,16 @@ export class FlikkerAccountVerificationsRepository {
     });
   }
 
+  /** Cuándo se pidió el más viejo dentro de la ventana (para decir cuánto falta). */
+  async oldestOrderStart(orderId: string, since: Date): Promise<Date | null> {
+    const row = await this.prisma.flikkerAccountVerification.findFirst({
+      where: { orderId, createdAt: { gte: since } },
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true },
+    });
+    return row?.createdAt ?? null;
+  }
+
   /** ¿Hay un código vigente (sin usar, sin vencer, con intentos) para este pedido? */
   async hasLiveOrderCode(orderId: string, now: Date = new Date()) {
     const live = await this.prisma.flikkerAccountVerification.count({

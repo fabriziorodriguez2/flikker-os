@@ -219,6 +219,7 @@ describe('Flikker Commerce — resiliencia (C3.5, integration)', () => {
       lines: lines.map((l, i) => ({ key: String(i), ...l })),
       buyer: {
         name: 'Ana Pérez',
+        orderedFor: 'SELF',
         phone: `0${93000000 + Math.floor(Math.random() * 900000) + phoneN++}`,
         ...(opts.email === null
           ? {}

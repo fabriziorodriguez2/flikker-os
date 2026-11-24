@@ -316,7 +316,12 @@ describe('Flikker Commerce — C5.4 reclamo de compras de invitado (integration)
   function body(contactPhone: string, name = 'Ana Pérez'): Body {
     return {
       lines: [{ key: '0', productId: '', quantity: 1 }],
-      buyer: { name, phone: contactPhone, email: 'ana@ejemplo.com' },
+      buyer: {
+        name,
+        phone: contactPhone,
+        email: 'ana@ejemplo.com',
+        orderedFor: 'SELF',
+      },
       fulfillment: 'PICKUP',
       paymentMethod: 'CASH_ON_PICKUP',
     };
@@ -448,6 +453,39 @@ describe('Flikker Commerce — C5.4 reclamo de compras de invitado (integration)
         data: { purchaserPhoneE164: them.e164 },
       }),
     ).rejects.toThrow(/comprador declarado no se puede cambiar/);
+  });
+
+  it('D1: un pedido sin elegir para quién es no se confirma (no se asume "para mí") y no deja nada', async () => {
+    const ctx = await store();
+    const b = body(phone().local);
+    delete b.buyer.orderedFor;
+    await expect(place(ctx, b)).rejects.toMatchObject({ status: 409 });
+    expect(
+      await prisma.commerceOrder.count({ where: { businessId: ctx.biz } }),
+    ).toBe(0);
+  });
+
+  it('la espera del reenvío sale de la política del servidor; el 429 por pedido dice cuánto falta', async () => {
+    const ctx = await store();
+    const g = await guestOrder(ctx);
+    const t0 = Date.now();
+    const first = await claims.start(ctx.subdomain, g.token, new Date(t0));
+    const silenced = await claims.start(
+      ctx.subdomain,
+      g.token,
+      new Date(t0 + 5_000),
+    );
+    // Mandado o no, la respuesta es idéntica.
+    expect(silenced).toEqual(first);
+    expect(first.retryAfterSeconds).toBe(60);
+    for (let i = 1; i < 5; i++)
+      await claims.start(ctx.subdomain, g.token, new Date(t0 + i * 61_000));
+    await expect(
+      claims.start(ctx.subdomain, g.token, new Date(t0 + 10 * 60_000)),
+    ).rejects.toMatchObject({
+      status: 429,
+      response: { details: { retryAfterSeconds: expect.any(Number) } },
+    });
   });
 
   // ── Flujo ──────────────────────────────────────────────────────────────

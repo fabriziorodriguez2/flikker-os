@@ -97,7 +97,7 @@ const ALWAYS_OPEN = Object.fromEntries(
     [{ open: '00:00', close: '24:00' }],
   ]),
 );
-const BUYER = { name: 'Ana Pérez', phone: '099 123 456' };
+const BUYER = { name: 'Ana Pérez', phone: '099 123 456', orderedFor: 'SELF' };
 const DELIVERY = {
   ...POCITOS,
   confirmed: true,
@@ -109,6 +109,7 @@ const key = () => randomBytes(16).toString('hex');
 /** Comprador distinto por índice (celulares uruguayos válidos). */
 const buyerN = (i: number) => ({
   name: `Comprador ${i}`,
+  orderedFor: 'SELF',
   phone: `0${91000000 + i}`,
 });
 
@@ -898,7 +899,7 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     const b = await accepted(
       ctx,
       pickupBody([{ productId: p.id, quantity: 1 }], {
-        buyer: { name: 'Beto', phone: '098 765 432' },
+        buyer: { name: 'Beto', phone: '098 765 432', orderedFor: 'SELF' },
       }),
     );
     const { ok, errors } = await settle([
@@ -1914,7 +1915,11 @@ describe('Flikker Commerce — motor de pedidos (C3.3, integration)', () => {
     const deliv = await place(
       ctx,
       pickupBody([{ productId: p.id, quantity: 1 }], {
-        buyer: { name: 'Carla Gómez', phone: '091 222 333' },
+        buyer: {
+          name: 'Carla Gómez',
+          phone: '091 222 333',
+          orderedFor: 'SELF',
+        },
         fulfillment: 'DELIVERY',
         paymentMethod: 'CASH_ON_DELIVERY',
         delivery: DELIVERY,

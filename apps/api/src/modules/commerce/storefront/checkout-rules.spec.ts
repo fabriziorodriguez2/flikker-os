@@ -290,36 +290,50 @@ describe('datos del comprador', () => {
   });
 
   it('pide nombre y contacto; el email es opcional', () => {
-    expect(validateBuyer({ name: ' Ana  Pérez ', phone: '099123456' })).toEqual(
-      {
-        ok: true,
-        value: {
-          name: 'Ana Pérez',
-          phoneE164: '+59899123456',
-          email: null,
-          orderedFor: 'SELF',
-          purchaserPhoneE164: '+59899123456',
-        },
+    expect(
+      validateBuyer({
+        name: ' Ana  Pérez ',
+        phone: '099123456',
+        orderedFor: 'SELF',
+      }),
+    ).toEqual({
+      ok: true,
+      value: {
+        name: 'Ana Pérez',
+        phoneE164: '+59899123456',
+        email: null,
+        orderedFor: 'SELF',
+        purchaserPhoneE164: '+59899123456',
       },
-    );
+    });
     const bad = validateBuyer({ name: 'A', phone: '', email: 'ana@' });
     expect(bad.ok).toBe(false);
     expect(!bad.ok && bad.errors.map((e) => e.field)).toEqual([
       'name',
       'phone',
       'email',
+      'orderedFor',
     ]);
   });
 });
 
 describe('C5.4 — quién compra', () => {
-  it('sin elegir (clientes viejos) o "para mí": el celular de contacto es el del comprador', () => {
-    for (const orderedFor of [undefined, 'SELF', 'otra-cosa']) {
+  it('"para mí": el celular de contacto es el del comprador', () => {
+    const r = validateBuyer({
+      name: 'Ana',
+      phone: '099123456',
+      orderedFor: 'SELF',
+    });
+    expect(r.ok && r.value).toMatchObject({
+      orderedFor: 'SELF',
+      purchaserPhoneE164: '+59899123456',
+    });
+  });
+
+  it('D1: sin elegir (o con un valor inventado) nunca se asume "para mí"', () => {
+    for (const orderedFor of [undefined, null, '', 'self', 'otra-cosa']) {
       const r = validateBuyer({ name: 'Ana', phone: '099123456', orderedFor });
-      expect(r.ok && r.value).toMatchObject({
-        orderedFor: 'SELF',
-        purchaserPhoneE164: '+59899123456',
-      });
+      expect(!r.ok && r.errors.map((e) => e.field)).toEqual(['orderedFor']);
     }
   });
 
@@ -352,14 +366,14 @@ describe('C5.4 — quién compra', () => {
     ]);
   });
 
-  it('con SELF se ignora un "celular propio" distinto (no se puede declarar dos)', () => {
+  it('con SELF no se aceptan restos de la otra modalidad (celular propio aparte)', () => {
     const r = validateBuyer({
       name: 'Ana',
       phone: '099123456',
       orderedFor: 'SELF',
       purchaserPhone: '098000000',
     });
-    expect(r.ok && r.value.purchaserPhoneE164).toBe('+59899123456');
+    expect(!r.ok && r.errors.map((e) => e.field)).toEqual(['purchaserPhone']);
   });
 });
 
