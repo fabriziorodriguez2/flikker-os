@@ -33,6 +33,7 @@ export async function forwardStoreApi(
     body: method === "POST" ? body || "{}" : undefined,
     cache: "no-store",
   });
+  const retry = res.headers.get("retry-after");
   return new NextResponse(await res.text(), {
     status: res.status,
     headers: {
@@ -40,6 +41,7 @@ export async function forwardStoreApi(
       "Cache-Control": "private, no-store",
       "Referrer-Policy": "no-referrer",
       "X-Robots-Tag": "noindex, nofollow",
+      ...(retry ? { "Retry-After": retry } : {}),
     },
   });
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, LogOut, UserRound } from "lucide-react";
+import { retryAfterOf, useResendWait, waitText } from "../resend";
 
 /**
  * C5.2 — "Ingresar con Mi Flikker" dentro de la tienda.
@@ -117,6 +118,7 @@ export function BuyerLogin({
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const resend = useResendWait();
   const [error, setError] = useState<string | null>(null);
   const focusRef = useRef<HTMLInputElement>(null);
 
@@ -133,7 +135,7 @@ export function BuyerLogin({
       body: JSON.stringify(body),
     });
     const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, wait: retryAfterOf(res.status, data, res.headers.get("retry-after")) };
   };
 
   async function requestCode() {
@@ -141,12 +143,13 @@ export function BuyerLogin({
     setError(null);
     try {
       const r = await post("otp/start", { phone });
+      resend.start(r.wait);
       if (r.ok) {
         setSentTo(typeof r.data?.phone === "string" ? r.data.phone : null);
         setStep("code");
         setCode("");
       } else {
-        setError(r.status === 429 ? "Demasiados intentos. Esperá unos minutos y probá de nuevo." : r.status === 400 ? "Revisá el número de celular." : "No pudimos mandar el código. Probá de nuevo o seguí como invitado.");
+        setError(r.status === 429 ? `Demasiados intentos. Probá de nuevo en ${r.wait ? waitText(r.wait) : "unos minutos"}.` : r.status === 400 ? "Revisá el número de celular." : "No pudimos mandar el código. Probá de nuevo o seguí como invitado.");
       }
     } catch {
       setError("Se cortó la conexión. Probá de nuevo.");
@@ -260,8 +263,8 @@ export function BuyerLogin({
             Te mandamos un código para confirmar que es tuyo.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="submit" className={primary} disabled={busy || phone.replace(/\D/g, "").length < 8}>
-              {busy ? "Enviando…" : "Recibir código"}
+            <button type="submit" className={primary} disabled={busy || resend.left > 0 || phone.replace(/\D/g, "").length < 8}>
+              {busy ? "Enviando…" : resend.left > 0 ? `Recibir código en ${waitText(resend.left)}` : "Recibir código"}
             </button>
             <button type="button" className={link} onClick={() => setStep("idle")}>
               Seguir como invitado
@@ -298,6 +301,9 @@ export function BuyerLogin({
           <div className="flex flex-wrap items-center gap-2">
             <button type="submit" className={primary} disabled={busy || code.length !== 6}>
               {busy ? "Verificando…" : "Ingresar"}
+            </button>
+            <button type="button" className={secondary} onClick={() => void requestCode()} disabled={busy || resend.left > 0}>
+              {resend.left > 0 ? `Pedir otro código en ${waitText(resend.left)}` : "Pedir otro código"}
             </button>
             <button type="button" className={secondary} onClick={() => setStep("phone")} disabled={busy}>
               Cambiar celular

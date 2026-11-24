@@ -12,6 +12,8 @@ import {
   generalBlockers,
   normalizePhone,
   stepTitle,
+  chooseOrderedFor,
+  prefillSelf,
   validateBuyer,
   type CheckoutForm,
 } from "./checkout-form";
@@ -44,7 +46,7 @@ const CART: CartState = {
 
 const FORM: CheckoutForm = {
   ...EMPTY_FORM,
-  buyer: { ...EMPTY_FORM.buyer, name: "Ana Pérez", phone: "099 123 456" },
+  buyer: { ...EMPTY_FORM.buyer, name: "Ana Pérez", phone: "099 123 456", orderedFor: "SELF" },
 };
 
 function quote(patch: Partial<CheckoutQuote> = {}): CheckoutQuote {
@@ -161,7 +163,7 @@ const STORE = { name: "Café La Esquina", currency: "UYU", fulfillment: { prepTi
 
 describe("checkout — datos del comprador", () => {
   it("pide nombre y celular; el email es opcional", () => {
-    expect(validateBuyer(EMPTY_FORM.buyer)).toEqual({
+    expect(validateBuyer({ ...EMPTY_FORM.buyer, orderedFor: "SELF" })).toEqual({
       name: "Escribí tu nombre.",
       phone: "Necesitamos un celular para coordinar tu pedido.",
     });
@@ -179,8 +181,28 @@ describe("checkout — datos del comprador", () => {
 });
 
 describe("C5.4 — para quién es el pedido", () => {
-  it("por defecto 'para mí'; el celular propio solo viaja con 'para otra persona'", () => {
-    expect(EMPTY_FORM.buyer.orderedFor).toBe("SELF");
+  it("D1: nada preseleccionado; sin elegir no se avanza ni se manda 'para mí'", () => {
+    expect(EMPTY_FORM.buyer.orderedFor).toBeNull();
+    const none = { ...FORM.buyer, orderedFor: null };
+    expect(validateBuyer(none)).toEqual({ orderedFor: "Elegí para quién es el pedido." });
+    expect(checkoutPayload(CART, { ...FORM, buyer: none }, 2).buyer).not.toHaveProperty("orderedFor");
+    expect(canAdvance(1, { ...FORM, buyer: none }, null, true)).toBe(false);
+  });
+
+  it("cambiar de modalidad no arrastra datos y al volver los recupera; la cuenta solo completa 'para mí'", () => {
+    const mine = { ...FORM.buyer, email: "ana@x.uy" };
+    const gift = chooseOrderedFor(mine, "OTHER");
+    expect(gift).toMatchObject({ orderedFor: "OTHER", name: "", phone: "", email: "" });
+    const back = chooseOrderedFor({ ...gift, name: "Bruno", phone: "098 000 000", purchaserPhone: "091 111 111" }, "SELF");
+    expect(back).toMatchObject({ orderedFor: "SELF", name: "Ana Pérez", phone: "099 123 456", email: "ana@x.uy" });
+    expect(checkoutPayload(CART, { ...FORM, buyer: back }, 2).buyer).not.toHaveProperty("purchaserPhone");
+    expect(chooseOrderedFor(back, "OTHER")).toMatchObject({ name: "Bruno", phone: "098 000 000" });
+    const own = { name: "Ana", phone: "099 1", email: "" };
+    expect(prefillSelf(gift, own).name).toBe("");
+    expect(chooseOrderedFor(prefillSelf(EMPTY_FORM.buyer, own), "SELF").name).toBe("Ana");
+  });
+
+  it("el celular propio solo viaja con 'para otra persona'", () => {
     const self = checkoutPayload(CART, { ...FORM, buyer: { ...FORM.buyer, purchaserPhone: "098 000 000" } }, 2).buyer;
     expect(self).toEqual({ name: "Ana Pérez", phone: "099 123 456", orderedFor: "SELF" });
     const gift = checkoutPayload(CART, { ...FORM, buyer: { ...FORM.buyer, orderedFor: "OTHER", purchaserPhone: " 098 765 432 " } }, 2).buyer;

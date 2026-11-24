@@ -40,8 +40,10 @@ import {
   canAdvance,
   checkoutPayload,
   chooseFulfillment,
+  chooseOrderedFor,
   EMPTY_FORM,
   generalBlockers,
+  prefillSelf,
   STEPS,
   stepTitle,
   validateBuyer,
@@ -166,14 +168,14 @@ function QuoteUpdating({ busy, className = "" }: { busy: boolean; className?: st
  * cambiar después: decide a qué celular se manda el código si más adelante
  * alguien quiere sumar la compra a Mi Flikker.
  */
-export function OrderedForChoice({ value, onChange }: { value: "SELF" | "OTHER"; onChange: (v: "SELF" | "OTHER") => void }) {
+export function OrderedForChoice({ value, onChange, error }: { value: "SELF" | "OTHER" | null; onChange: (v: "SELF" | "OTHER") => void; error?: string }) {
   const id = useId();
   const options = [
     { v: "SELF" as const, label: "Para mí", hint: "Los datos de contacto son tuyos." },
     { v: "OTHER" as const, label: "Para otra persona", hint: "Un regalo, o lo recibe o retira alguien más." },
   ];
   return (
-    <fieldset className="grid gap-2">
+    <fieldset className="grid gap-2" aria-describedby={`${id}-help${error ? ` ${id}-error` : ""}`}>
       <legend className="mb-1 text-[14px] font-semibold">¿Para quién es el pedido?</legend>
       <div className="grid gap-2 sm:grid-cols-2">
         {options.map((o) => (
@@ -187,6 +189,7 @@ export function OrderedForChoice({ value, onChange }: { value: "SELF" | "OTHER";
             <input
               id={`${id}-${o.v}`}
               type="radio"
+              required
               name={`${id}-ordered-for`}
               className="mt-1 h-4 w-4 shrink-0 accent-[var(--sf-accent)]"
               checked={value === o.v}
@@ -199,6 +202,14 @@ export function OrderedForChoice({ value, onChange }: { value: "SELF" | "OTHER";
           </label>
         ))}
       </div>
+      <p id={`${id}-help`} className="text-[12.5px] text-[#5e574f]">
+        El celular que dejes como tuyo puede usarse después para sumar esta compra a Mi Flikker.
+      </p>
+      {error ? (
+        <p id={`${id}-error`} role="alert" className="text-[13px] font-medium text-[#b42318]">
+          {error}
+        </p>
+      ) : null}
     </fieldset>
   );
 }
@@ -381,12 +392,7 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
   const buyerSession = useBuyerSession(links.buyerApi, (b) =>
     setForm((f) => ({
       ...f,
-      buyer: {
-        ...f.buyer,
-        name: f.buyer.name.trim() ? f.buyer.name : (b.name ?? ""),
-        phone: f.buyer.phone.trim() ? f.buyer.phone : localPhone(b.phoneE164),
-        email: f.buyer.email.trim() ? f.buyer.email : (b.email ?? ""),
-      },
+      buyer: prefillSelf(f.buyer, { name: b.name ?? "", phone: localPhone(b.phoneE164), email: b.email ?? "" }),
     })),
   );
 
@@ -496,12 +502,7 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                     onIdentified={(b) =>
                       // Precarga sin pisar lo que el comprador ya escribió; todo sigue editable.
                       set({
-                        buyer: {
-                          ...form.buyer,
-                          name: form.buyer.name.trim() ? form.buyer.name : (b.name ?? ""),
-                          phone: form.buyer.phone.trim() ? form.buyer.phone : localPhone(b.phoneE164),
-                          email: form.buyer.email.trim() ? form.buyer.email : (b.email ?? ""),
-                        },
+                        buyer: prefillSelf(form.buyer, { name: b.name ?? "", phone: localPhone(b.phoneE164), email: b.email ?? "" }),
                       })
                     }
                     onLoggedOut={() => undefined}
@@ -515,8 +516,11 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                 </p>
                 <OrderedForChoice
                   value={form.buyer.orderedFor}
-                  onChange={(orderedFor) => set({ buyer: { ...form.buyer, orderedFor } })}
+                  onChange={(orderedFor) => set({ buyer: chooseOrderedFor(form.buyer, orderedFor) })}
+                  error={showBuyerErrors ? buyerErrors.orderedFor : undefined}
                 />
+                {form.buyer.orderedFor ? (
+                  <>
                 <div className="grid gap-1.5">
                   <label htmlFor={`${id}-name`} className="text-[14px] font-semibold">
                     {form.buyer.orderedFor === "OTHER" ? "Nombre de quien recibe o retira" : "Nombre"}
@@ -557,7 +561,7 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                   <p id={`${id}-phone-help`} className="text-[12.5px] text-[#6b645c]">
                     {form.buyer.orderedFor === "OTHER"
                       ? "Lo usamos para coordinar la entrega o el retiro con esa persona."
-                      : "Para avisarte cuando tu pedido esté listo o si hay que coordinar algo. Si el pedido es para otra persona, elegí «Para otra persona»."}
+                      : "Para avisarte cuando tu pedido esté listo o si hay que coordinar algo."}
                   </p>
                   {showBuyerErrors && buyerErrors.phone ? (
                     <p id={`${id}-phone-error`} className="text-[13px] font-medium text-[#b42318]">
@@ -614,6 +618,8 @@ export default function CheckoutView({ store, links }: { store: StorefrontStore;
                       </p>
                     ) : null}
                   </div>
+                ) : null}
+                  </>
                 ) : null}
                 {quote ? <p className="text-[12.5px] text-[#6b645c]">{quote.consent.orderNotice}</p> : null}
                 {footer()}

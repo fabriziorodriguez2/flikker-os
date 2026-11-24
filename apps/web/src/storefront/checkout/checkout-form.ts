@@ -33,8 +33,38 @@ export interface DeliveryPoint {
  */
 export type OrderedFor = "SELF" | "OTHER";
 
+type Contact = { name: string; phone: string; email: string };
+const NO_CONTACT: Contact = { name: "", phone: "", email: "" };
+
+export interface BuyerForm extends Contact {
+  /** D1 — Sin preselección: la persona tiene que elegir. */
+  orderedFor: OrderedFor | null;
+  purchaserPhone: string;
+  /** Lo escrito en la otra modalidad: vuelve si se vuelve a ella, nunca se mezcla. */
+  drafts: Partial<Record<OrderedFor, Contact>>;
+}
+
+/** Cambiar de modalidad guarda lo escrito y muestra SOLO lo de la otra. */
+export function chooseOrderedFor(buyer: BuyerForm, next: OrderedFor): BuyerForm {
+  if (buyer.orderedFor === next) return buyer;
+  const { name, phone, email } = buyer;
+  const drafts = buyer.orderedFor ? { ...buyer.drafts, [buyer.orderedFor]: { name, phone, email } } : buyer.drafts;
+  return { ...buyer, ...(drafts[next] ?? NO_CONTACT), orderedFor: next, drafts };
+}
+
+/** Datos de la cuenta: solo completan "Para mí", nunca a quien recibe, y sin pisar lo escrito. */
+export function prefillSelf(buyer: BuyerForm, own: Contact): BuyerForm {
+  const fill = (c: Contact): Contact => ({
+    name: c.name.trim() ? c.name : own.name,
+    phone: c.phone.trim() ? c.phone : own.phone,
+    email: c.email.trim() ? c.email : own.email,
+  });
+  if (buyer.orderedFor === "SELF") return { ...buyer, ...fill(buyer) };
+  return { ...buyer, drafts: { ...buyer.drafts, SELF: fill(buyer.drafts.SELF ?? NO_CONTACT) } };
+}
+
 export interface CheckoutForm {
-  buyer: { name: string; phone: string; email: string; orderedFor: OrderedFor; purchaserPhone: string };
+  buyer: BuyerForm;
   fulfillment: FulfillmentMode | null;
   point: DeliveryPoint | null;
   apartment: string;
@@ -45,7 +75,7 @@ export interface CheckoutForm {
 }
 
 export const EMPTY_FORM: CheckoutForm = {
-  buyer: { name: "", phone: "", email: "", orderedFor: "SELF", purchaserPhone: "" },
+  buyer: { name: "", phone: "", email: "", orderedFor: null, purchaserPhone: "", drafts: {} },
   fulfillment: null,
   point: null,
   apartment: "",
@@ -98,7 +128,7 @@ export function generalBlockers(quote: CheckoutQuote | null): CheckoutNotice[] {
 
 // ── Validación en el navegador (espejo de la API; manda la API) ──
 
-export type BuyerErrors = Partial<Record<"name" | "phone" | "email" | "purchaserPhone", string>>;
+export type BuyerErrors = Partial<Record<"name" | "phone" | "email" | "orderedFor" | "purchaserPhone", string>>;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -112,6 +142,8 @@ export function normalizePhone(raw: string): string | null {
 }
 
 export function validateBuyer(buyer: CheckoutForm["buyer"]): BuyerErrors {
+  // Sin elegir no hay campos en pantalla: es lo único que falta decir.
+  if (!buyer.orderedFor) return { orderedFor: "Elegí para quién es el pedido." };
   const errors: BuyerErrors = {};
   const name = buyer.name.trim().replace(/\s+/g, " ");
   if (name.length < 2) errors.name = "Escribí tu nombre.";
@@ -138,7 +170,7 @@ export function checkoutPayload(state: CartState, form: CheckoutForm, upTo: Step
     name: form.buyer.name.trim(),
     phone: form.buyer.phone.trim(),
     ...(form.buyer.email.trim() ? { email: form.buyer.email.trim() } : {}),
-    orderedFor: form.buyer.orderedFor,
+    ...(form.buyer.orderedFor ? { orderedFor: form.buyer.orderedFor } : {}),
     ...(form.buyer.orderedFor === "OTHER" && form.buyer.purchaserPhone.trim() ? { purchaserPhone: form.buyer.purchaserPhone.trim() } : {}),
   };
   const delivery =

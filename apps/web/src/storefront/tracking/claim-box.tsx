@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, UserRound } from "lucide-react";
+import { retryAfterOf, useResendWait, waitText } from "../resend";
 
 /**
  * C5.4 — "Sumá esta compra a Mi Flikker" en el seguimiento.
@@ -68,7 +69,8 @@ export default function ClaimBox({
   const [phone, setPhone] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ text: string; expired?: boolean } | null>(null);
+  const resend = useResendWait();
+  const [error, setError] = useState<{ text: string } | null>(null);
   const [result, setResult] = useState<{ receipt: string; linkedAt: string; stamp: ClaimStamp } | null>(null);
   const focusRef = useRef<HTMLElement | null>(null);
 
@@ -112,7 +114,7 @@ export default function ClaimBox({
       body: JSON.stringify(body),
     });
     const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, wait: retryAfterOf(res.status, data, res.headers.get("retry-after")) };
   }
 
   async function sendCode() {
@@ -120,12 +122,13 @@ export default function ClaimBox({
     setError(null);
     try {
       const r = await post("start", { confirm: true });
+      resend.start(r.wait);
       if (r.ok) {
         setPhone(typeof r.data?.phone === "string" ? r.data.phone : null);
         setCode("");
         setStep("code");
       } else if (r.status === 429) {
-        setError({ text: "Pediste muchos códigos. Probá de nuevo en un rato." });
+        setError({ text: `Pediste muchos códigos. Probá de nuevo en ${r.wait ? waitText(r.wait) : "un rato"}.` });
       } else if (r.status === 409) {
         await load();
         setStep("idle");
@@ -148,7 +151,7 @@ export default function ClaimBox({
         setResult({ receipt: String(r.data.receipt), linkedAt: String(r.data.linkedAt), stamp: r.data.stamp as ClaimStamp });
         setStep("done");
       } else if (r.data?.code === "CODE_EXPIRED") {
-        setError({ text: "El código venció o se usaron todos los intentos. Pedí uno nuevo.", expired: true });
+        setError({ text: "El código venció o se usaron todos los intentos. Pedí uno nuevo." });
       } else if (r.data?.code === "CODE_INVALID") {
         setError({ text: "El código no es correcto. Revisalo y probá de nuevo." });
       } else if (r.status === 409) {
@@ -271,8 +274,8 @@ export default function ClaimBox({
             Te vamos a mandar un código a <strong className="whitespace-nowrap">{view.phone}</strong>, el celular que dejaste como tuyo al comprar. ¿Confirmás que esta compra es tuya?
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={primary} onClick={() => void sendCode()} disabled={busy}>
-              {busy ? "Enviando…" : "Sí, mandame el código"}
+            <button type="button" className={primary} onClick={() => void sendCode()} disabled={busy || resend.left > 0}>
+              {busy ? "Enviando…" : resend.left > 0 ? `Mandar el código en ${waitText(resend.left)}` : "Sí, mandame el código"}
             </button>
             <button type="button" className={secondary} onClick={() => setStep("idle")} disabled={busy}>
               Cancelar
@@ -310,11 +313,9 @@ export default function ClaimBox({
             <button type="submit" className={primary} disabled={busy || code.length !== 6}>
               {busy ? "Verificando…" : "Sumar a Mi Flikker"}
             </button>
-            {error?.expired ? (
-              <button type="button" className={secondary} onClick={() => void sendCode()} disabled={busy}>
-                Pedir otro código
-              </button>
-            ) : null}
+            <button type="button" className={secondary} onClick={() => void sendCode()} disabled={busy || resend.left > 0}>
+              {resend.left > 0 ? `Pedir otro código en ${waitText(resend.left)}` : "Pedir otro código"}
+            </button>
           </div>
         </form>
       ) : null}

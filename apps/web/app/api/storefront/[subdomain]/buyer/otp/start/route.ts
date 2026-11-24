@@ -8,6 +8,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ sub
   if (!sameOriginRequest(req)) return buyerJson({ message: "Solicitud no válida" }, 403);
   const body = await req.text();
   if (body.length > 500) return buyerJson({ message: "Pedido demasiado grande" }, 413);
-  const { status, data } = await callBuyerApi(req, subdomain, "buyer/otp/start", { method: "POST", body });
-  return buyerJson(data ?? {}, status);
+  const { status, data, retryAfter } = await callBuyerApi(req, subdomain, "buyer/otp/start", { method: "POST", body });
+  const res = buyerJson(data ?? {}, status);
+  if (retryAfter) res.headers.set("Retry-After", retryAfter);
+  return res;
 }

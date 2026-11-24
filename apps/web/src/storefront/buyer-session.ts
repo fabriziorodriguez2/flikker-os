@@ -119,7 +119,7 @@ export async function callBuyerApi(
     cache: "no-store",
   });
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  return { status: res.status, data };
+  return { status: res.status, data, retryAfter: res.headers.get("retry-after") };
 }
 
 export { json as buyerJson };
