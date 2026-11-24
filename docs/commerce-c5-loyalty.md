@@ -931,7 +931,7 @@ Conclusión: ni `buyer_phone_e164` ni tener el enlace prueban haber comprado.
 
 ### 20.3 Checkout
 
-- **"¿Para quién es el pedido?"** con "Para mí" preseleccionado. El celular dice "Tu celular" y aclara qué elegir si es para otra persona.
+- **"¿Para quién es el pedido?"** con elección obligatoria (desde C5.5, §21.1; antes "Para mí" venía preseleccionado). El celular dice "Tu celular" y aclara qué elegir si es para otra persona.
 - **"Para otra persona":** nombre y celular pasan a ser de quien recibe o retira, y aparece "Tu celular (opcional)": "te mandamos el código a este número (nunca al de quien recibe)".
 - El resumen muestra "Para otra persona" y "Tu celular" cuando corresponde.
 - **Riesgo residual por decisión de producto:** si alguien compra un regalo sin cambiar "Para mí" y escribe el celular del destinatario, el destinatario podría reclamar ese sello. Se mitiga con la etiqueta y la ayuda. Obligar a elegir agregaría un paso a todos los compradores.
@@ -1042,3 +1042,70 @@ La verificación exige el ámbito exacto: el código de login no sirve para recl
 - El enlace al seguimiento necesita el token: se deriva en el servidor (`trackingToken(orderId, version)`) solo para pedidos de la propia cuenta, sin guardarlo.
 - El estado del sello por pedido ya está en `commerce_loyalty_credits`.
 - Pendiente de decidir: si se muestran pedidos de otros negocios en una sola lista (como Premios) o agrupados por lugar.
+
+---
+
+## 21. C5.5 — Implementado: Mis compras en Mi Flikker
+
+### 21.1 Cierre de C5.4
+
+- **D1 — elección obligatoria.** Nada preseleccionado. Sin `orderedFor` válido, `validateBuyer` (API) devuelve el error `orderedFor`, la cotización queda bloqueada y el pedido no se coloca. `SELF` con `purchaserPhone` se rechaza. Reemplaza lo dicho en §20.3 sobre "Para mí" preseleccionado.
+- **Datos por modalidad.** Cambiar de opción guarda lo escrito y muestra solo lo de la otra. La cuenta de Mi Flikker solo precarga "Para mí".
+- **Pedidos anteriores:** sin cambios (`NULL`, no se reclaman solos).
+- **Reenvío.** Las respuestas de pedir código (login de tienda y reclamo) traen `retryAfterSeconds` de la política, idéntico se haya mandado o no. Los 429 traen `details.retryAfterSeconds` o `Retry-After`, que la web reenvía. El contador es solo visual: el límite lo aplica la API.
+- **Jest.** `npm run test:discovery --workspace=apps/api` compara Jest, disco y git, y falla con los nombres. Hoy: 335 = 335 = 335, antes y después de la suite. La causa del incidente (330 de 334 durante unos minutos) sigue sin determinar: no se reprodujo.
+
+### 21.2 API (`public/flikker-account/purchases`)
+
+| Ruta | Qué devuelve |
+|---|---|
+| `GET /` | 20 compras, de nueva a vieja; `cursor` y `businessId` opcionales; logos una vez por comercio |
+| `GET /merchants` | Comercios con compras (filtro) |
+| `GET /:ref` | Detalle del snapshot |
+| `POST /:ref/tracking` | Enlace de seguimiento, solo para el servidor central |
+
+- **Acceso:** `flikker_account_id` de la sesión + `test = false`, siempre con AND. Cursor y filtro nunca amplían. Un parámetro extra da 400; una compra ajena responde igual que una inexistente (404). El `Customer` o el teléfono de contacto no dan propiedad.
+- **`ref`** es el id del pedido: va en la URL, no se muestra y no autoriza nada por sí solo.
+- Todas las respuestas son `private, no-store`.
+- **Comercio despublicado o suspendido:** el historial queda, sin enlace a la tienda. Suspendido: seguimiento en solo lectura (C3.5). Eliminado: sus pedidos se borran en cascada (C3).
+
+### 21.3 Sello real (`purchase-stamps.ts`)
+
+Lee los créditos de C5.1 con la misma derivación que `goal-progress-inputs.ts`:
+
+| Estado | Cuándo |
+|---|---|
+| `EFFECTIVE` | Avanzó una tarjeta |
+| `COVERED_BY_VISIT` | Ese día ya sumó la visita |
+| `SAME_DAY_PURCHASE` | Ese día ya sumó otra compra |
+| `NO_CARD` | No había tarjeta en curso, o se acreditó después de cerrarla |
+| `PENDING` / `NOT_ELIGIBLE` / `REVERSED` | Con el motivo de `loyalty-rules.ts` |
+
+Más `needsReview` si hay una incidencia abierta. Solo `EFFECTIVE` dice "Sumó un sello"; un test exige que la cantidad coincida con `commerceStamps` del progreso.
+
+### 21.4 Seguimiento
+
+El token se deriva recién al pedirlo. El formulario (`POST`, CSRF) va al servidor central, que valida que el destino sea `/pedido/{token}` de **esa** tienda y redirige 303. No pasa por JSON, HTML ni almacenamiento de Mi Flikker. Sin enlace seguro (`EXPIRED`, `REVOKED`, `NO_LINK`, `STORE_UNAVAILABLE`, `NOT_CONFIGURED`) se explica y el historial queda. No se renueva un enlace vencido.
+
+### 21.5 Mis lugares
+
+El detalle del lugar muestra visitas, compras online efectivas, sellos extra y recompensas desbloqueadas, más el enlace a la tienda si está publicada. Las reglas de premios no cambian.
+
+### 21.6 Rendimiento (Postgres local, 60.000 pedidos, 20 comercios, cuenta con 600)
+
+| Consulta | Sin índice | Con índice |
+|---|---|---|
+| Página 1 | 4,46 ms (recorre todos los pedidos) | 0,05 ms |
+| Página 30 | — | 0,11 ms |
+| Comercios | 4,54 ms | 0,55 ms |
+| Sellos de 20 compras | — | 0,58 ms |
+
+Índice `(flikker_account_id, placed_at, id)`: migración `20261226090000_commerce_orders_account_index`. Los sellos salen en una consulta por página; un test fija que la cantidad de llamadas no depende de las compras.
+
+### 21.7 Para C5.6 (repetir compra)
+
+- El detalle ya tiene los ítems históricos; falta exponer `productId`, `variantId` y `optionId` **solo** al servidor que arme el carrito.
+- Recotizar con `quoteSelection()` contra el catálogo vigente y mostrar diferencias: precio, sin stock, opción inexistente, tienda cerrada o despublicada.
+- Pasar del host central a la tienda sin PII: código de un solo uso (patrón de `commerce_buyer_auth_codes`) que la tienda canjea por líneas.
+- Nunca copiar precios viejos ni datos del destinatario; "¿Para quién es?" se vuelve a elegir.
+- A decidir: qué hacer si el carrito de esa tienda ya tiene productos (reemplazar o sumar).

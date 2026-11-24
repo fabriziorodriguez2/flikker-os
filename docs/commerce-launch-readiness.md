@@ -10,7 +10,7 @@ Estado al cierre de C3.5 (2026-11-17), rama local `commerce/c1` (sin push ni mer
 
 | Orden | Fase | Estado |
 |---|---|---|
-| 1 | **C5** — Commerce + Mi Flikker + fidelización | C5.1 (sellos), C5.2 (login de comprador por OTP, simulado), C5.3 ("Continuar con Mi Flikker") y C5.4 (reclamo de compras de invitado, OTP simulado) hechos. Siguiente: C5.5. [commerce-c5-loyalty.md](commerce-c5-loyalty.md) |
+| 1 | **C5** — Commerce + Mi Flikker + fidelización | C5.1 (sellos), C5.2 (login de comprador por OTP, simulado), C5.3 ("Continuar con Mi Flikker"), C5.4 (reclamo de compras de invitado, OTP simulado) y C5.5 (Mis compras) hechos. Siguiente: C5.6. [commerce-c5-loyalty.md](commerce-c5-loyalty.md) |
 | 2 | **C6** — Descuentos, promociones y canjes de recompensas en compras online | Pendiente |
 | 3 | **C7** — Analytics y métricas comerciales | Pendiente |
 | 4 | **C8** — Commerce + Intelligence y Autopilot | Pendiente |
@@ -141,6 +141,7 @@ Sin esto **no** se activan compras públicas.
 | `20261223100000_commerce_buyer_sessions` | Aditiva: `commerce_buyer_sessions` (sesión de comprador por tienda, solo hash del token), `store_id` en `flikker_account_verifications`; CHECK de forma |
 | `20261224090000_commerce_buyer_auth_codes` | Aditiva: `commerce_buyer_auth_codes` (código de autorización de "Continuar con Mi Flikker": solo hash, `code_challenge` PKCE, un uso); CHECK de forma y vida máxima de 60 s |
 | `20261225090000_commerce_order_claims` | Aditiva: `ordered_for` y `purchaser_phone_e164` en `commerce_orders` (CHECK + trigger de inmutabilidad), `order_id` en `flikker_account_verifications` (CHECK de ámbito), `commerce_order_claims` (comprobante único e inmutable) |
+| `20261226090000_commerce_orders_account_index` | Índice de `commerce_orders` por cuenta (Mis compras) |
 
 Aplicadas solo en las bases locales `flikker_ci_c2` y `flikker_e2e_demo`.
 
