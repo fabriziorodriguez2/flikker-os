@@ -1015,7 +1015,7 @@ La verificación exige el ámbito exacto: el código de login no sirve para recl
 
 ### 20.8 Pruebas
 
-- **API** (`order-claim.integration.spec.ts`, 22 tests contra Postgres):
+- **API** (`order-claim.integration.spec.ts`, 24 tests contra Postgres):
   - el modelo y su trigger;
   - flujo completo y sello;
   - caída entre vínculo y sello, y reintento tras una falla de la API;
@@ -1029,7 +1029,7 @@ La verificación exige el ámbito exacto: el código de login no sirve para recl
   - 10 confirmaciones simultáneas;
   - dos pedidos del mismo comprador a la vez;
   - plazo (incluido el vencimiento entre el inicio y la confirmación);
-  - reembolso y cancelado;
+  - reembolso antes y después del reclamo, y cancelado;
   - sesión de otra persona o revocada;
   - aislamiento entre negocios;
   - sin envío.

@@ -51,6 +51,7 @@ import { StorefrontCheckoutService } from '../storefront/checkout.service';
 import { BUSINESS_FIELDS } from '../storefront/storefront.service';
 import { StorefrontModule } from '../storefront/storefront.module';
 import { BuyerAuthService } from './buyer-auth.service';
+import { recordOrderEvent } from '../orders/order-events';
 import { OrderClaimService } from '../orders/order-claim.service';
 import { trackingToken } from '../orders/tracking-token';
 import { CommerceLoyaltyService } from '../loyalty/commerce-loyalty.service';
@@ -765,15 +766,6 @@ describe('Flikker Commerce — C5.4 reclamo de compras de invitado (integration)
     ).rejects.toMatchObject({
       response: { code: 'CODE_EXPIRED' },
     });
-    // Un código de login de la tienda para el mismo celular tampoco.
-    const later = new Date(Date.now() + 2 * 60_000);
-    await verifications.startForStore(g.p.e164, ctx.storeId, later);
-    const storeCode = sender.lastCodeFor(g.p.e164);
-    await expect(
-      claims.confirm(ctx.subdomain, g.token, storeCode ?? '000000', later),
-    ).rejects.toMatchObject({
-      response: { code: expect.stringMatching(/^CODE_/) },
-    });
   });
 
   it('el código pedido para OTRO pedido del mismo comprador no sirve', async () => {
@@ -818,6 +810,65 @@ describe('Flikker Commerce — C5.4 reclamo de compras de invitado (integration)
       ),
     ).toMatchObject({ sent: true });
     expect(sender.sent.length).toBe(before);
+  });
+
+  it('códigos reales de login (tienda y Mi Flikker) del MISMO celular no sirven para reclamar, y siguen sirviendo en su ámbito', async () => {
+    const ctx = await store();
+    const g = await guestOrder(ctx);
+    const at = (min: number) => new Date(Date.now() + min * 60_000);
+    const storeCode = (
+      await verifications.startForStore(g.p.e164, ctx.storeId, at(0))
+    ).code!;
+    const centralCode = (await verifications.start(g.p.e164, at(2))).code!;
+    // Con un código de reclamo vigente a la vez: igual se rechazan.
+    const claimCode = await startClaim(ctx, g.token, g.p.e164, at(4));
+    for (const c of [storeCode, centralCode]) {
+      if (c === claimCode) continue;
+      await expect(
+        claims.confirm(ctx.subdomain, g.token, c, at(4)),
+      ).rejects.toMatchObject({ response: { code: 'CODE_INVALID' } });
+    }
+    expect(
+      await verifications.verifyForStore(
+        g.p.e164,
+        ctx.storeId,
+        storeCode,
+        at(4),
+      ),
+    ).toBe(true);
+    expect(await verifications.verify(g.p.e164, centralCode, at(4))).toBe(true);
+    expect(
+      (await claims.confirm(ctx.subdomain, g.token, claimCode, at(4))).state,
+    ).toBe('LINKED');
+  });
+
+  it('devolución confirmada DESPUÉS del reclamo: el sello se revierte y el vínculo queda', async () => {
+    const ctx = await store();
+    const g = await guestOrder(ctx);
+    await completeAndPay(ctx, g.orderId);
+    await drain();
+    const code = await startClaim(ctx, g.token, g.p.e164);
+    expect(
+      (await claims.confirm(ctx.subdomain, g.token, code)).stamp.status,
+    ).toBe('CREDITED');
+    await prisma.commerceOrder.update({
+      where: { id: g.orderId },
+      data: { paymentStatus: 'REFUNDED' },
+    });
+    await prisma.$transaction(async (tx) => {
+      const o = await tx.commerceOrder.findUniqueOrThrow({
+        where: { id: g.orderId },
+      });
+      await recordOrderEvent(tx, o, {
+        type: 'refund_completed',
+        actorType: 'STAFF',
+      });
+    });
+    await drain();
+    expect(await claims.view(ctx.subdomain, g.token)).toMatchObject({
+      state: 'LINKED',
+      stamp: { status: 'REVERSED' },
+    });
   });
 
   // ── Concurrencia ───────────────────────────────────────────────────────
