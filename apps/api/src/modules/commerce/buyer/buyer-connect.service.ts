@@ -8,7 +8,7 @@ import {
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { FlikkerAccountSessionsRepository } from '../../flikker-account/flikker-account-sessions.repository';
-import { commerceStoreDomain } from '../commerce.service';
+import { storeOrigin } from '../store-origin';
 import { subdomainProblem } from '../subdomain';
 import { BuyerAuthService } from './buyer-auth.service';
 import { maskPhone } from './buyer-otp.sender';
@@ -38,12 +38,7 @@ export function storeReturnUrl(
   subdomain: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  if (subdomainProblem(subdomain)) throw new NotFoundException();
-  const port = env.COMMERCE_STORE_DEV_ORIGIN_PORT?.trim();
-  if (env.NODE_ENV !== 'production' && port && /^\d{2,5}$/.test(port)) {
-    return `http://${subdomain}.localhost:${port}/cuenta/vuelta`;
-  }
-  return `https://${subdomain}.${commerceStoreDomain()}/cuenta/vuelta`;
+  return `${storeOrigin(subdomain, env)}/cuenta/vuelta`;
 }
 
 const INVALID_GRANT = () =>

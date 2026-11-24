@@ -5081,6 +5081,8 @@ model CommerceOrder {
   @@index([businessId, status, placedAt])
   @@index([storeId, status, expiresAt])
   @@index([storeId, buyerPhoneE164, status])
+  /// C5.5 — Mis compras: la cuenta, de más nueva a más vieja (medido en docs §21).
+  @@index([flikkerAccountId, placedAt, id])
   @@map("commerce_orders")
 }
 

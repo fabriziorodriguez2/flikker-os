@@ -70,7 +70,9 @@ function makeDeps(
     },
     customerRewardGoal: {
       findFirst: jest.fn().mockResolvedValue(options.unlockedGoal ?? null),
+      count: jest.fn().mockResolvedValue(0),
     },
+    commerceStore: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   const rewardGoals = {
     currentView: jest

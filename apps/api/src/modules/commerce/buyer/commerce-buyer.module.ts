@@ -9,6 +9,8 @@ import {
   MiFlikkerConnectController,
 } from './buyer-connect.controller';
 import { BuyerConnectService } from './buyer-connect.service';
+import { MyPurchasesController } from '../purchases/my-purchases.controller';
+import { MyPurchasesService } from '../purchases/my-purchases.service';
 import { BUYER_OTP_SENDER, buyerOtpSenderFromEnv } from './buyer-otp.sender';
 
 /**
@@ -23,10 +25,13 @@ import { BUYER_OTP_SENDER, buyerOtpSenderFromEnv } from './buyer-otp.sender';
     BuyerAuthController,
     MiFlikkerConnectController,
     BuyerConnectExchangeController,
+    // C5.5 — Mi Flikker → Mis compras.
+    MyPurchasesController,
   ],
   providers: [
     BuyerAuthService,
     BuyerConnectService,
+    MyPurchasesService,
     FlikkerAccountVerificationsRepository,
     FlikkerAccountSessionsRepository,
     {

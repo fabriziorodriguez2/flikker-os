@@ -9,6 +9,7 @@ import {
 import { StreakService } from '../streaks/streak.service';
 import { isWorthShowing } from '../streaks/streak-rules';
 import { ReturnChallengeService } from '../return-challenges/return-challenge.service';
+import { publishedStoreUrl } from '../commerce/store-origin';
 import { BenefitsService } from '../benefits/benefits.service';
 
 export type RewardStatus = 'AVAILABLE' | 'REDEEMED' | 'EXPIRED';
@@ -68,6 +69,8 @@ export interface MyFlikkerPlace {
     progressVisits: number;
     visitProgress: number;
     bonusStamps: number;
+    /** C5.1 — Sellos efectivos de compras online (días sin visita). */
+    commerceStamps: number;
     targetAdditionalVisits: number;
     remainingVisits: number;
   } | null;
@@ -100,6 +103,10 @@ export interface MyFlikkerPlace {
    * Independiente de `benefitAvailable` (que solo cubre la recompensa de
    * una tarjeta ya desbloqueada) para no duplicar esa fila.
    */
+  /** Tarjetas que este cliente ya completó en este negocio. */
+  rewardsUnlocked: number;
+  /** C5.5 — La tienda online del negocio, solo si hoy está publicada. */
+  storeUrl: string | null;
   otherBenefits: {
     title: string;
     description: string | null;
@@ -581,6 +588,8 @@ export class MyFlikkerService {
       missions,
       streak,
       returnChallenge,
+      rewardsUnlocked,
+      store,
     ] = await Promise.all([
       this.prisma.visit.count({ where: { businessId, customerId } }),
       this.prisma.visit.findFirst({
@@ -626,6 +635,17 @@ export class MyFlikkerService {
         timezone: business.timezone,
       }),
       this.returnChallenges.currentView(businessId, customerId),
+      this.prisma.customerRewardGoal.count({
+        where: { businessId, customerId, unlockedAt: { not: null } },
+      }),
+      this.prisma.commerceStore.findUnique({
+        where: { businessId },
+        select: {
+          subdomain: true,
+          status: true,
+          business: { select: { isActive: true, status: true } },
+        },
+      }),
     ]);
 
     /**
@@ -687,6 +707,8 @@ export class MyFlikkerService {
       visitsTotal,
       lastVisitAt: lastVisit?.occurredAt.toISOString() ?? null,
       rewardGoal: rewardView.goal,
+      rewardsUnlocked,
+      storeUrl: publishedStoreUrl(store),
       benefitAvailable,
       expiredBenefit,
       otherBenefits: otherBenefits.map((b) => ({

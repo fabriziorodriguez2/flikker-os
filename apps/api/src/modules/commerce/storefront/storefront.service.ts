@@ -5,12 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  BusinessStatus,
   CommerceMediaOwnerType,
   CommerceProductStatus,
   CommerceStatus,
   Prisma,
 } from '@prisma/client';
+import { BUSINESS_OFFLINE } from '../store-origin';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CommerceMediaService } from '../media/commerce-media.service';
 import { CommerceCatalogService } from '../catalog/commerce-catalog.service';
@@ -81,17 +81,15 @@ export const STORE_NOT_AVAILABLE = 'Esta tienda no está disponible.';
 
 /** Un negocio dado de baja o suspendido no tiene tienda pública, esté como esté la tienda. */
 /** C3.5 — Negocio suspendido o inactivo: el seguimiento queda en solo lectura. */
-export function trackingReadOnly(store: StoreWithBusiness): boolean {
+export function trackingReadOnly(store: {
+  business: Pick<StoreWithBusiness['business'], 'isActive' | 'status'>;
+}): boolean {
   return (
     !store.business.isActive || BUSINESS_OFFLINE.includes(store.business.status)
   );
 }
 
-export const BUSINESS_OFFLINE: BusinessStatus[] = [
-  BusinessStatus.INACTIVE,
-  BusinessStatus.SUSPENDED,
-  BusinessStatus.ARCHIVED,
-];
+export { BUSINESS_OFFLINE };
 
 export const BUSINESS_FIELDS = {
   name: true,
