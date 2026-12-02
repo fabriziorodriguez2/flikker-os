@@ -5,3 +5,6 @@ build/
 .env
 .env.local
 *.log
+# Configuración local de Claude Code (permisos y comandos con secretos): nunca al repo.
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
