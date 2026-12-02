@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, SESSION_COOKIE_MAX_AGE } from '@/lib/auth';
+import {
+  MAINTENANCE_HEADERS,
+  maintenanceEnabled,
+  maintenanceHtml,
+  passesMaintenance,
+} from '@/src/maintenance';
+import { SUPPORT_WHATSAPP_NUMBER } from '@/src/config/support';
 
 const API_URL = process.env.API_URL ?? 'http://localhost:3000';
 
@@ -93,7 +100,35 @@ function buildCookieHeader(request: NextRequest, sessionValue: string): string {
   return [...others, `${SESSION_COOKIE}=${encoded}`].join('; ');
 }
 
+/**
+ * Mantenimiento (`MAINTENANCE_MODE=1`): antes de cualquier página o ruta.
+ * Nunca redirige (sin bucles): responde en la misma URL.
+ */
+function maintenanceResponse(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith('/api/')) {
+    return NextResponse.json(
+      { message: 'Flikker está en mantenimiento.' },
+      { status: 503, headers: MAINTENANCE_HEADERS },
+    );
+  }
+  return new NextResponse(
+    request.method === 'HEAD' ? null : maintenanceHtml(SUPPORT_WHATSAPP_NUMBER),
+    {
+      status: 503,
+      headers: { ...MAINTENANCE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' },
+    },
+  );
+}
+
 export async function proxy(request: NextRequest) {
+  if (maintenanceEnabled() && !passesMaintenance(request.nextUrl.pathname)) {
+    return maintenanceResponse(request);
+  }
+  // Sin mantenimiento, el proxy sigue actuando solo sobre el panel (como antes).
+  if (!request.nextUrl.pathname.startsWith('/dashboard')) {
+    return NextResponse.next();
+  }
+
   const sessionRaw = request.cookies.get(SESSION_COOKIE)?.value;
   const { pathname } = request.nextUrl;
 
@@ -179,5 +214,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*'],
+  // Todo menos los estáticos de Next (para poder aplicar el mantenimiento).
+  matcher: ['/((?!_next/static|_next/image).*)'],
 };
