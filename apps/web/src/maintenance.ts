@@ -33,6 +33,15 @@ export function maintenanceEnabled(env: Record<string, string | undefined> = pro
  *  - el widget de reseñas embebido en sitios de comercios (`/api/widget`),
  *    para no romper sitios de terceros; muestra solo reseñas públicas.
  */
+/**
+ * El healthcheck de Railway llega con este host (no se puede usar desde
+ * internet: el edge enruta por dominio). Si viera el 503, Railway daría el
+ * despliegue por fallido y mantendría la versión anterior.
+ */
+export function isPlatformHealthcheck(host: string | null): boolean {
+  return (host ?? "").split(":")[0].toLowerCase() === "healthcheck.railway.app";
+}
+
 export function passesMaintenance(pathname: string): boolean {
   if (pathname.startsWith("/_next/")) return true;
   if (pathname === "/api/widget" || pathname.startsWith("/api/widget/")) return true;

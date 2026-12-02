@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, SESSION_COOKIE_MAX_AGE } from '@/lib/auth';
 import {
+  isPlatformHealthcheck,
   MAINTENANCE_HEADERS,
   maintenanceEnabled,
   maintenanceHtml,
@@ -121,7 +122,11 @@ function maintenanceResponse(request: NextRequest) {
 }
 
 export async function proxy(request: NextRequest) {
-  if (maintenanceEnabled() && !passesMaintenance(request.nextUrl.pathname)) {
+  if (
+    maintenanceEnabled() &&
+    !passesMaintenance(request.nextUrl.pathname) &&
+    !isPlatformHealthcheck(request.headers.get('host'))
+  ) {
     return maintenanceResponse(request);
   }
   // Sin mantenimiento, el proxy sigue actuando solo sobre el panel (como antes).

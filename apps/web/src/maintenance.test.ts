@@ -67,6 +67,16 @@ describe("modo mantenimiento", () => {
     expect(panel.headers.get("location")).toMatch(/\/login$/);
   });
 
+  it("el healthcheck de Railway ve la aplicación (si no, el despliegue falla); cualquier otro host, el mantenimiento", async () => {
+    process.env.MAINTENANCE_MODE = "1";
+    const hc = new NextRequest("http://healthcheck.railway.app/login", { headers: { host: "healthcheck.railway.app" } });
+    expect((await proxy(hc)).status).toBe(200);
+    for (const host of ["flikker.site", "healthcheck.railway.app.evil.com", "x.healthcheck.railway.app"]) {
+      const r = new NextRequest(`https://${host}/login`, { headers: { host } });
+      expect([host, (await proxy(r)).status]).toEqual([host, 503]);
+    }
+  });
+
   it("el contenido: textos pedidos, contacto de soporte y responsive", () => {
     const html = maintenanceHtml("598 91 624 988");
     for (const t of ["Estamos preparando algo nuevo.", "Flikker no estará disponible temporalmente mientras trabajamos en mejoras para nuestros comercios y clientes.", "1.º de enero de 2027", "Gracias por acompañarnos. Nos vemos pronto.", "https://wa.me/59891624988", 'name="viewport"']) expect(html).toContain(t);
