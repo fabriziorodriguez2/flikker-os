@@ -79,3 +79,16 @@ npm run typecheck && npm run lint
 ## Seguridad (acción pendiente)
 
 `.claude/settings.local.json` estuvo versionado desde agosto de 2026 con cadenas de conexión que incluyen la contraseña de la base de producción, en un repositorio **público**. Desde `commerce/c1` ya no se versiona, pero sigue en el historial. **Hay que rotar la contraseña de la base en Supabase** y actualizar `DATABASE_URL` en Railway y en los `.env` privados. Considerá también hacer el repositorio privado.
+
+## Mantenimiento hasta el 1.º de enero de 2027
+
+- **Código:** rama `maintenance/2027-01` (`5a4d98c`), creada desde `origin/main` (`0dfdf38`). Solo cambia `apps/web/proxy.ts` y agrega `apps/web/src/maintenance.ts` y su test: nada de API, Prisma, migraciones ni dependencias. **No incluye Commerce.**
+- **Activar en `flikker.site` (Railway, servicio web):**
+  1. Mergear `maintenance/2027-01` en `main` (o apuntar el servicio web a esa rama).
+  2. En el servicio **web**, agregar la variable `MAINTENANCE_MODE=1`.
+  3. Redesplegar el servicio web.
+  4. Verificar: `curl -sI https://flikker.site/dashboard` → `503` con `retry-after`.
+  - Si el servicio API también despliega desde `main`, se reconstruye igual que hoy: las mismas migraciones de `origin/main`, ninguna nueva.
+- **Activar en `flikker.uy` / `www.flikker.uy` (Vercel):** es otro proyecto, no está en este repo. Opciones: redirigir temporalmente el dominio a `flikker.site`, o publicar una página de mantenimiento en ese proyecto.
+- **Retirar:** quitar `MAINTENANCE_MODE` (o ponerla en `0`) y redesplegar el web. Con la variable apagada el comportamiento es idéntico al actual (verificado). No reactiva ventas ni nada automáticamente.
+- **Sigue funcionando:** API, PostgreSQL, webhooks (Mercado Pago de suscripciones y otros, que llaman a la API) y jobs programados. Mientras esté activo, la web no atiende login, panel, Mi Flikker, check-in por QR, beneficios ni la redirección de QR (`/l/...`): todo muestra la pantalla. El widget de reseñas embebido en sitios de comercios sigue funcionando.
