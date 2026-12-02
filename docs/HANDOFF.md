@@ -92,3 +92,18 @@ npm run typecheck && npm run lint
 - **Activar en `flikker.uy` / `www.flikker.uy` (Vercel):** es otro proyecto, no está en este repo. Opciones: redirigir temporalmente el dominio a `flikker.site`, o publicar una página de mantenimiento en ese proyecto.
 - **Retirar:** quitar `MAINTENANCE_MODE` (o ponerla en `0`) y redesplegar el web. Con la variable apagada el comportamiento es idéntico al actual (verificado). No reactiva ventas ni nada automáticamente.
 - **Sigue funcionando:** API, PostgreSQL, webhooks (Mercado Pago de suscripciones y otros, que llaman a la API) y jobs programados. Mientras esté activo, la web no atiende login, panel, Mi Flikker, check-in por QR, beneficios ni la redirección de QR (`/l/...`): todo muestra la pantalla. El widget de reseñas embebido en sitios de comercios sigue funcionando.
+
+### Estado al 2026-12-01 (publicado)
+
+- `main` = `adf5432` (rama `maintenance/2027-01`). El mantenimiento viene **encendido por defecto en el código** porque no había acceso a Railway. Railway despliega solo al cambiar `main`.
+- **En mantenimiento (503):** `flikker.site` y `app.flikker.uy` (servicio web).
+- **Sin cambios:** `flikker.uy` / `www.flikker.uy` (Vercel, otro proyecto). La API no se redesplegó ("watched paths not modified").
+- El healthcheck de Railway (`healthcheck.railway.app`) ve la aplicación normal; si viera el 503, el deploy falla, como pasó con `120ff73`.
+- **Retirar sin acceso a Railway:**
+  ```bash
+  git checkout main && git pull
+  git revert --no-edit adf5432 120ff73 5a4d98c
+  git push origin main
+  ```
+- **Retirar con acceso a Railway:** variable `MAINTENANCE_MODE=0` en el servicio web y redesplegar.
+- **Retomar Commerce:** seguir en `commerce/c1`, que no incluye el mantenimiento. Nunca desplegarla tal cual (migraciones pendientes).
