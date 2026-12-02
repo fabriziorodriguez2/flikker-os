@@ -14,10 +14,10 @@ describe("modo mantenimiento", () => {
     else process.env.MAINTENANCE_MODE = env;
   });
 
-  it("se activa solo con la variable del despliegue", () => {
-    expect(maintenanceEnabled({})).toBe(false);
-    expect(maintenanceEnabled({ MAINTENANCE_MODE: "0" })).toBe(false);
-    for (const v of ["1", "true", "ON"]) expect(maintenanceEnabled({ MAINTENANCE_MODE: v })).toBe(true);
+  it("encendido por defecto (sin variable); solo se apaga explícitamente", () => {
+    expect(maintenanceEnabled({})).toBe(true);
+    for (const v of ["1", "true", "ON", "", "otra"]) expect(maintenanceEnabled({ MAINTENANCE_MODE: v })).toBe(true);
+    for (const v of ["0", "false", "OFF"]) expect(maintenanceEnabled({ MAINTENANCE_MODE: v })).toBe(false);
   });
 
   it("todas las páginas (también internas y con sesión): 503 con Retry-After, sin caché, sin indexar y sin redirigir", async () => {
@@ -58,8 +58,8 @@ describe("modo mantenimiento", () => {
     for (const path of ["/api/auth/x.js", "/mi-flikker", "/dashboard"]) expect([path, passesMaintenance(path)]).toEqual([path, false]);
   });
 
-  it("apagado: el proxy se comporta como antes (solo actúa sobre el panel)", async () => {
-    delete process.env.MAINTENANCE_MODE;
+  it("apagado (MAINTENANCE_MODE=0): el proxy se comporta como antes (solo actúa sobre el panel)", async () => {
+    process.env.MAINTENANCE_MODE = "0";
     const home = await proxy(req("/"));
     expect(home.status).toBe(200);
     expect(home.headers.get("x-middleware-next")).toBe("1");

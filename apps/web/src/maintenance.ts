@@ -1,8 +1,8 @@
 /**
  * Modo mantenimiento de la web (panel, Mi Flikker, check-in y páginas públicas).
  *
- * - Se activa con `MAINTENANCE_MODE=1` en el despliegue: es reversible sin
- *   cambiar código (apagarlo = quitar la variable y reiniciar).
+ * - Activo por defecto; se apaga con `MAINTENANCE_MODE=0` en el despliegue o
+ *   desplegando sin este cambio.
  * - Lo aplica el proxy ANTES de cualquier página o ruta: entrar por una ruta
  *   interna o con una sesión abierta no muestra nada de la aplicación, y no
  *   llega a ejecutarse ningún componente que lea datos privados.
@@ -16,9 +16,15 @@
 /** Fecha pública de regreso (no reactiva nada sola: hay que apagar el modo). */
 export const MAINTENANCE_RETRY_AFTER = "Fri, 01 Jan 2027 03:00:00 GMT";
 
+/**
+ * ENCENDIDO por defecto (no hay acceso a la configuración del despliegue):
+ * basta con desplegar este código. Se apaga con `MAINTENANCE_MODE=0` (o
+ * `false`/`off`) o desplegando sin este cambio. No se apaga solo por fecha:
+ * el regreso se decide verificando que el servicio esté listo.
+ */
 export function maintenanceEnabled(env: Record<string, string | undefined> = process.env): boolean {
   const v = env.MAINTENANCE_MODE?.trim().toLowerCase();
-  return v === "1" || v === "true" || v === "on";
+  return !(v === "0" || v === "false" || v === "off");
 }
 
 /**
